@@ -22,8 +22,9 @@ sealed class TaskbarWidget : Form
     private string lastContent;
     private Rectangle lastBounds;
     private float lastScale;
-    private int shownDevices, shownColumns;
-    private int hoverColumn = -1;
+    private bool lastVertical;
+    private int shownDevices, shownCells;
+    private int hoverCell = -1;
 
     public TaskbarWidget(Action openDetails)
     {
@@ -73,11 +74,13 @@ sealed class TaskbarWidget : Form
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
-        if (shownColumns == 0 || e.X < 0 || e.X >= lastBounds.Width) return;
-        int column = e.X * shownColumns / lastBounds.Width;
-        if (column < 0 || column >= shownColumns || column == hoverColumn) return;
+        int offset = lastVertical ? e.Y : e.X;
+        int length = lastVertical ? lastBounds.Height : lastBounds.Width;
+        if (shownCells == 0 || offset < 0 || offset >= length) return;
+        int cell = offset * shownCells / length;
+        if (cell == hoverCell) return;
         DismissTooltip();
-        hoverColumn = column;
+        hoverCell = cell;
         hoverTimer.Start();
     }
 
@@ -91,28 +94,30 @@ sealed class TaskbarWidget : Form
     {
         hoverTimer.Stop();
         tooltip.Hide();
-        hoverColumn = -1;
+        hoverCell = -1;
     }
 
     private void ShowDeviceTooltip()
     {
         hoverTimer.Stop();
-        if (!Visible || hoverColumn < 0 || hoverColumn >= shownColumns ||
+        if (!Visible || hoverCell < 0 || hoverCell >= shownCells ||
             (ContextMenuStrip != null && ContextMenuStrip.Visible)) return;
         string text;
-        if (hoverColumn < shownDevices && hoverColumn < readings.Length)
+        if (hoverCell < shownDevices && hoverCell < readings.Length)
         {
-            var reading = readings[hoverColumn];
-            var charge = reading.Level.HasValue ? reading.Level.Value + "%" : reading.Status;
+            var reading = readings[hoverCell];
+            var charge = reading.Level.HasValue ? reading.PercentText : reading.Status;
             if (reading.Charging == true) charge += " · Заряжается";
             else if (reading.UsbPowered && reading.Level.HasValue) charge += " · Питание от USB";
             if (reading.SampledAt.HasValue)
                 charge += "\n" + (reading.IsStale ? "Последний замер " : "Замер ") + reading.SampleTime;
-            text = reading.Name + "\n" + charge;
+            text = reading.Name + "\n" + reading.Connection + "\n" + charge;
         }
         else text = readings.Length == 0 ? "Заряд устройств" : "Открыть полный список устройств";
-        var center = (int)((hoverColumn + 0.5) * lastBounds.Width / shownColumns);
-        tooltip.ShowText(text, lastBounds, lastBounds.Left + center, lastScale);
+        int length = lastVertical ? lastBounds.Height : lastBounds.Width;
+        int origin = lastVertical ? lastBounds.Top : lastBounds.Left;
+        var center = origin + (int)((hoverCell + 0.5) * length / shownCells);
+        tooltip.ShowText(text, lastBounds, center, lastScale, lastVertical);
     }
 
     private async void UpdatePlacement()
@@ -131,26 +136,29 @@ sealed class TaskbarWidget : Form
     private bool DrawAt(Placement placement)
     {
         float scale = placement.Scale;
-        int maxWidth = placement.Right - placement.Left;
-        int availableColumns = (int)Math.Floor(maxWidth / (31 * scale));
-        if (availableColumns < 1) return false;
-        int displayed = readings.Length <= availableColumns ? readings.Length : availableColumns - 1;
+        int maxLength = placement.End - placement.Start;
+        int availableCells = (int)Math.Floor(maxLength / (31 * scale));
+        if (availableCells < 1) return false;
+        int displayed = readings.Length <= availableCells ? readings.Length : availableCells - 1;
         int remaining = readings.Length - displayed;
-        int columns = Math.Max(displayed + (remaining > 0 ? 1 : 0), 1);
-        int width = Math.Min((int)Math.Ceiling(columns * 43 * scale), maxWidth);
-        var bounds = new Rectangle(placement.Right - width, placement.Bar.Top, width, placement.Bar.Height);
+        int cells = Math.Max(displayed + (remaining > 0 ? 1 : 0), 1);
+        int length = Math.Min((int)Math.Ceiling(cells * 43 * scale), maxLength);
+        var bounds = placement.Vertical
+            ? new Rectangle(placement.Bar.Left, placement.End - length, placement.Bar.Width, length)
+            : new Rectangle(placement.End - length, placement.Bar.Top, length, placement.Bar.Height);
         var ink = ForegroundColor();
         var content = ink.ToArgb() + "/" + remaining + "/" + string.Join("/", readings.Take(displayed)
-            .Select(item => (int)item.Kind + ":" + item.Level + ":" + item.IsStale + ":" + item.Charging + ":" + item.UsbPowered));
-        if (!Visible || content != lastContent || bounds != lastBounds || scale != lastScale)
+            .Select(item => (int)item.Kind + ":" + item.PercentText + ":" + item.IsStale + ":" + item.Charging + ":" + item.UsbPowered));
+        if (!Visible || content != lastContent || bounds != lastBounds || scale != lastScale || placement.Vertical != lastVertical)
         {
-            using (var bitmap = Render(bounds.Size, scale, ink, columns, displayed, remaining))
+            using (var bitmap = Render(bounds.Size, scale, ink, cells, displayed, remaining, placement.Vertical))
                 if (!Present(bitmap, bounds.Location)) return false;
             lastContent = content;
             lastBounds = bounds;
             lastScale = scale;
+            lastVertical = placement.Vertical;
             shownDevices = displayed;
-            shownColumns = columns;
+            shownCells = cells;
             if (!Visible) Show();
         }
         // Explorer can raise its taskbar over the widget without moving or repainting it.
@@ -159,7 +167,7 @@ sealed class TaskbarWidget : Form
         return true;
     }
 
-    private Bitmap Render(Size size, float scale, Color ink, int columns, int displayed, int remaining)
+    private Bitmap Render(Size size, float scale, Color ink, int cells, int displayed, int remaining, bool vertical)
     {
         var bitmap = new Bitmap(size.Width, size.Height, PixelFormat.Format32bppPArgb);
         using (var graphics = Graphics.FromImage(bitmap))
@@ -168,27 +176,39 @@ sealed class TaskbarWidget : Form
         using (var mutedPen = (Pen)pen.Clone())
         using (var mutedBrush = new SolidBrush(Color.FromArgb(150, ink)))
         using (var font = new Font("Segoe UI", 12, FontStyle.Regular, GraphicsUnit.Pixel))
+        using (var compactFont = new Font("Segoe UI", 10, FontStyle.Regular, GraphicsUnit.Pixel))
         using (var format = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap })
         {
             mutedPen.Color = mutedBrush.Color;
             graphics.Clear(Color.FromArgb(1, ink)); // Keep the whole indicator clickable without a visible background.
             graphics.SmoothingMode = SmoothingMode.AntiAlias;
             graphics.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+            float cellHeight = vertical ? (float)size.Height / cells : size.Height;
+            float cellWidth = vertical ? size.Width : (float)size.Width / cells;
+            scale = Math.Min(scale, cellHeight / 33f);
+            if (vertical) scale = Math.Min(scale, cellWidth / 31f);
             graphics.ScaleTransform(scale, scale);
 
-            float column = size.Width / scale / columns;
-            float top = (size.Height / scale - 31) / 2;
-            if (readings.Length == 0)
+            float column = cellWidth / scale;
+            float row = cellHeight / scale;
+            for (int index = 0; index < cells; index++)
             {
-                DrawGlyph(graphics, pen, DeviceKind.Other, column / 2, top);
-                graphics.DrawString("—", font, brush, new RectangleF(0, top + 17, column, 14), format);
-            }
-            for (int index = 0; index < displayed; index++)
-            {
+                float left = vertical ? 0 : index * column;
+                float top = (row - 31) / 2 + (vertical ? index * row : 0);
+                if (index >= displayed)
+                {
+                    if (remaining == 0)
+                        DrawGlyph(graphics, pen, DeviceKind.Other, left + column / 2, top);
+                    else
+                        for (int dot = -1; dot <= 1; dot++)
+                            graphics.FillEllipse(brush, left + column / 2 + dot * 4 - 1, top + 7, 2, 2);
+                    graphics.DrawString(remaining == 0 ? "—" : "+" + remaining, font, brush,
+                        new RectangleF(left, top + 17, column, 14), format);
+                    continue;
+                }
                 var reading = readings[index];
-                float left = index * column;
                 DrawGlyph(graphics, reading.IsStale ? mutedPen : pen, reading.Kind, left + column / 2, top);
-                var value = reading.Level.HasValue ? reading.Level.Value + "%" : "—";
+                var value = reading.PercentText;
                 float textOffset = 0;
                 if (reading.Charging == true || reading.UsbPowered)
                 {
@@ -199,15 +219,9 @@ sealed class TaskbarWidget : Form
                     }
                     else DrawPowerGlyph(graphics, brush, left + column / 2 + 8, top + 2, 0.85f, reading.Charging == true);
                 }
-                graphics.DrawString(value, font, reading.IsStale ? mutedBrush : brush,
+                var valueFont = reading.Approximate && column - textOffset < 39 ? compactFont : font;
+                graphics.DrawString(value, valueFont, reading.IsStale ? mutedBrush : brush,
                     new RectangleF(left + textOffset, top + 17, column - textOffset, 14), format);
-            }
-            if (remaining > 0)
-            {
-                float left = displayed * column;
-                for (int dot = -1; dot <= 1; dot++)
-                    graphics.FillEllipse(brush, left + column / 2 + dot * 4 - 1, top + 7, 2, 2);
-                graphics.DrawString("+" + remaining, font, brush, new RectangleF(left, top + 17, column, 14), format);
             }
         }
         return bitmap;
@@ -242,6 +256,47 @@ sealed class TaskbarWidget : Form
                 graphics.DrawLine(pen, 4, 6.6f, 4.8f, 6.6f);
                 graphics.DrawLine(pen, 7.6f, 6.6f, 8.4f, 6.6f);
                 graphics.DrawLine(pen, 11.2f, 6.6f, 12, 6.6f);
+                break;
+            case DeviceKind.Gamepad:
+                using (var body = new GraphicsPath())
+                {
+                    body.AddBezier(6, 4, 2, 2, 1, 6, 1.5f, 11);
+                    body.AddBezier(1.5f, 11, 1.7f, 13, 3.3f, 13, 4.5f, 11.5f);
+                    body.AddLines(new[] { new PointF(4.5f, 11.5f), new PointF(6, 10), new PointF(10, 10), new PointF(11.5f, 11.5f) });
+                    body.AddBezier(11.5f, 11.5f, 12.7f, 13, 14.3f, 13, 14.5f, 11);
+                    body.AddBezier(14.5f, 11, 15, 6, 14, 2, 10, 4);
+                    body.CloseFigure();
+                    graphics.DrawPath(pen, body);
+                }
+                graphics.DrawLine(pen, 5, 5.9f, 5, 9);
+                graphics.DrawLine(pen, 3.5f, 7.45f, 6.5f, 7.45f);
+                graphics.DrawLine(pen, 10.5f, 7.45f, 10.6f, 7.45f);
+                graphics.DrawLine(pen, 12.5f, 6.1f, 12.6f, 6.1f);
+                break;
+            case DeviceKind.Speaker:
+                graphics.DrawPolygon(pen, new[] { new PointF(2, 6), new PointF(5.2f, 6), new PointF(8.5f, 3),
+                    new PointF(8.5f, 13), new PointF(5.2f, 10), new PointF(2, 10) });
+                graphics.DrawArc(pen, 6.5f, 4.7f, 5.3f, 6.6f, -48, 96);
+                graphics.DrawArc(pen, 5.1f, 2.5f, 9.4f, 11, -46, 92);
+                break;
+            case DeviceKind.Stylus:
+                graphics.DrawPolygon(pen, new[] { new PointF(2, 14), new PointF(3, 10), new PointF(11.8f, 1.5f),
+                    new PointF(14.5f, 4.2f), new PointF(6, 13) });
+                graphics.DrawLine(pen, 10, 3.3f, 12.7f, 6);
+                break;
+            case DeviceKind.Phone:
+                using (var phone = WidgetMenuRenderer.Rounded(new RectangleF(4, 1.3f, 8, 13.4f), 1.6f))
+                    graphics.DrawPath(pen, phone);
+                graphics.DrawLine(pen, 7, 12.1f, 9, 12.1f);
+                break;
+            case DeviceKind.Watch:
+                using (var dial = WidgetMenuRenderer.Rounded(new RectangleF(3.3f, 4, 9.4f, 8), 2.3f))
+                    graphics.DrawPath(pen, dial);
+                graphics.DrawLines(pen, new[] { new PointF(5.3f, 3.7f), new PointF(5.8f, 1.3f),
+                    new PointF(10.2f, 1.3f), new PointF(10.7f, 3.7f) });
+                graphics.DrawLines(pen, new[] { new PointF(5.3f, 12.3f), new PointF(5.8f, 14.7f),
+                    new PointF(10.2f, 14.7f), new PointF(10.7f, 12.3f) });
+                graphics.DrawLines(pen, new[] { new PointF(8, 6.1f), new PointF(8, 8.2f), new PointF(9.7f, 8.2f) });
                 break;
             default:
                 graphics.DrawRectangle(pen, 1.6f, 4.2f, 11.5f, 7.6f);
@@ -284,21 +339,25 @@ sealed class TaskbarWidget : Form
     {
         public IntPtr Taskbar;
         public Rectangle Bar;
-        public int Left, Right;
+        public int Start, End;
         public float Scale;
+        public bool Vertical;
     }
 
     private static Placement FindPlacement()
     {
         var taskbar = FindWindow("Shell_TrayWnd", null);
-        var tray = FindWindowEx(taskbar, IntPtr.Zero, "TrayNotifyWnd", null);
         Rectangle bar, notification;
-        if (taskbar == IntPtr.Zero || !IsWindowVisible(taskbar) || !TryBounds(taskbar, out bar) ||
-            !TryBounds(tray, out notification) || bar.Width <= bar.Height) return null;
+        if (taskbar == IntPtr.Zero || !IsWindowVisible(taskbar) || !TryBounds(taskbar, out bar)) return null;
+        var tray = FindWindowEx(taskbar, IntPtr.Zero, "TrayNotifyWnd", null);
+        if (!IsWindowVisible(tray) || !TryBounds(tray, out notification)) return null;
 
         var monitor = Screen.FromHandle(taskbar).Bounds;
-        float scale = Math.Max(1, GetDpiForWindow(taskbar)) / 96f;
-        if (bar.Height < 34 * scale || Rectangle.Intersect(bar, monitor).Height < bar.Height - 2) return null;
+        bool vertical = bar.Height > bar.Width;
+        float scale = WindowsCompatibility.WindowDpi(taskbar) / 96f;
+        var visible = Rectangle.Intersect(bar, monitor);
+        int thickness = vertical ? bar.Width : bar.Height;
+        if (thickness < 23 * scale || visible.Height < bar.Height - 2 || visible.Width < bar.Width - 2) return null;
 
         var foreground = GetForegroundWindow();
         NativeRect foregroundBounds;
@@ -306,34 +365,155 @@ sealed class TaskbarWidget : Form
             DwmGetWindowAttribute(foreground, 9, out foregroundBounds, Marshal.SizeOf(typeof(NativeRect))) == 0 &&
             foregroundBounds.Rectangle.Contains(monitor) && SitsAbove(foreground, taskbar)) return null;
 
-        int left = bar.Left;
-        int right = notification.Left;
-        if (right <= left || right >= bar.Right) return null;
+        int start = AxisStart(bar, vertical);
+        int end = AxisStart(notification, vertical);
+        if (end <= start || end >= AxisEnd(bar, vertical)) return null;
+        int margin = (int)Math.Ceiling(8 * scale);
+        var occupied = new List<Rectangle>();
+        // The classic task list lives below the taskbar rebar and its task-switching band.
+        // Source: github.com/microsoft/PowerToys/blob/main/doc/devdocs/modules/shortcut_guide.md
+        var rebar = FindWindowEx(taskbar, IntPtr.Zero, "ReBarWindow32", null);
+        var band = rebar == IntPtr.Zero ? IntPtr.Zero : FindWindowEx(rebar, IntPtr.Zero, "MSTaskSwWClass", null);
+        var list = band == IntPtr.Zero ? IntPtr.Zero : FindWindowEx(band, IntPtr.Zero, "MSTaskListWClass", null);
+        if (list != IntPtr.Zero && IsWindowVisible(list))
+        {
+            Rectangle listBounds;
+            if (!TryBounds(list, out listBounds)) return null;
+            var visibleList = Rectangle.Intersect(listBounds, bar);
+            if (!TryClassicButtons(list, visibleList, occupied)) return null;
+            AddSiblingBounds(taskbar, rebar, tray, occupied);
+            AddSiblingBounds(rebar, band, IntPtr.Zero, occupied);
+            AddSiblingBounds(band, list, IntPtr.Zero, occupied);
+            if (!TryFindFreeRange(bar, end, vertical, occupied, margin,
+                (int)Math.Ceiling(31 * scale), out start, out end)) return null;
+        }
+        else
+        {
+            // Keep the modern taskbar's fast path when it has no classic HWND task list.
+            if (vertical || !TryAutomationButtons(taskbar, bar, false, occupied)) return null;
+            var buttons = occupied.Where(button => button.Left < end).ToList();
+            if (buttons.Count == 0) return null;
+            start = buttons.Max(button => button.Right) + margin;
+            end -= margin;
+        }
+        return new Placement { Taskbar = taskbar, Bar = bar, Start = start, End = end, Scale = scale, Vertical = vertical };
+    }
+
+    internal static bool TryFindFreeRange(Rectangle bar, int beforeTray, bool vertical, IEnumerable<Rectangle> occupied,
+        int margin, int minimum, out int start, out int end)
+    {
+        int barStart = AxisStart(bar, vertical);
+        int cursor = beforeTray;
+        foreach (var rect in occupied.Select(item => Rectangle.Intersect(bar, item))
+            .Where(item => item.Width > 0 && item.Height > 0 && AxisStart(item, vertical) < beforeTray)
+            .OrderByDescending(item => AxisEnd(item, vertical)))
+        {
+            int blockedEnd = AxisEnd(rect, vertical);
+            if (cursor - blockedEnd >= minimum + 2 * margin)
+            {
+                start = blockedEnd + margin;
+                end = cursor - margin;
+                return true;
+            }
+            cursor = Math.Min(cursor, AxisStart(rect, vertical));
+        }
+        start = barStart + margin;
+        end = cursor - margin;
+        return end - start >= minimum;
+    }
+
+    private static int AxisStart(Rectangle rect, bool vertical) { return vertical ? rect.Top : rect.Left; }
+    private static int AxisEnd(Rectangle rect, bool vertical) { return vertical ? rect.Bottom : rect.Right; }
+
+    private static void AddSiblingBounds(IntPtr parent, IntPtr branch, IntPtr tray, List<Rectangle> occupied)
+    {
+        // Search, task-view and desktop toolbars can occupy a separate HWND next to the task list.
+        for (var child = FindWindowEx(parent, IntPtr.Zero, null, null); child != IntPtr.Zero;
+            child = FindWindowEx(parent, child, null, null))
+        {
+            Rectangle bounds;
+            if (child != branch && child != tray && IsWindowVisible(child) && TryBounds(child, out bounds))
+                occupied.Add(bounds);
+        }
+    }
+
+    private static bool TryClassicButtons(IntPtr list, Rectangle visibleList, List<Rectangle> occupied)
+    {
+        if (visibleList.Width <= 0 || visibleList.Height <= 0) return false;
+        var taskButtons = new List<Rectangle>();
+        if (!TryAutomationButtons(list, visibleList, true, taskButtons) || taskButtons.Count == 0)
+        {
+            taskButtons.Clear();
+            if (!TryAccessibleButtons(list, visibleList, taskButtons)) return false;
+        }
+        occupied.AddRange(taskButtons);
+        return true;
+    }
+
+    private static bool TryAutomationButtons(IntPtr window, Rectangle bounds, bool classic, List<Rectangle> occupied)
+    {
         try
         {
-            var taskbarElement = AutomationElement.FromHandle(taskbar);
-            var buttons = new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button);
+            var element = AutomationElement.FromHandle(window);
+            Condition buttons = new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button);
+            if (classic) buttons = new OrCondition(buttons,
+                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.ListItem));
             var cache = new CacheRequest();
             cache.Add(AutomationElement.BoundingRectangleProperty);
-            int found = 0;
+            cache.Add(AutomationElement.IsOffscreenProperty);
             using (cache.Activate())
             {
-                foreach (AutomationElement button in taskbarElement.FindAll(TreeScope.Descendants, buttons))
+                foreach (AutomationElement button in element.FindAll(TreeScope.Descendants, buttons))
                 {
+                    if (button.Cached.IsOffscreen) continue;
                     var rect = button.Cached.BoundingRectangle;
-                    if (rect.IsEmpty || rect.Bottom <= bar.Top || rect.Top >= bar.Bottom || rect.Left >= right) continue;
-                    left = Math.Max(left, (int)Math.Ceiling(rect.Right));
-                    found++;
+                    if (rect.IsEmpty) continue;
+                    double left = Math.Max(rect.Left, bounds.Left), top = Math.Max(rect.Top, bounds.Top);
+                    double right = Math.Min(rect.Right, bounds.Right), bottom = Math.Min(rect.Bottom, bounds.Bottom);
+                    if (left < right && top < bottom)
+                        occupied.Add(Rectangle.FromLTRB((int)Math.Floor(left), (int)Math.Floor(top), (int)Math.Ceiling(right), (int)Math.Ceiling(bottom)));
                 }
             }
-            if (found == 0) return null;
+            return true;
         }
-        catch (ElementNotAvailableException) { return null; }
-        catch (COMException) { return null; }
-        catch (InvalidOperationException) { return null; }
+        catch (ElementNotAvailableException) { return false; }
+        catch (COMException) { return false; }
+        catch (InvalidOperationException) { return false; }
+    }
 
-        int margin = (int)Math.Ceiling(8 * scale);
-        return new Placement { Taskbar = taskbar, Bar = bar, Left = left + margin, Right = right - margin, Scale = scale };
+    private static bool TryAccessibleButtons(IntPtr window, Rectangle bounds, List<Rectangle> occupied)
+    {
+        object client;
+        var iid = typeof(Accessibility.IAccessible).GUID;
+        try
+        {
+            if (AccessibleObjectFromWindow(window, 0xFFFFFFFC, ref iid, out client) != 0) return false; // OBJID_CLIENT
+            var parent = client as Accessibility.IAccessible;
+            if (parent == null) return false;
+            int count = parent.accChildCount;
+            if (count == 0) return true;
+            if (count < 0 || count > 2048) return false;
+            int obtained;
+            var children = new object[count];
+            if (AccessibleChildren(parent, 0, count, children, out obtained) < 0 || obtained != count) return false;
+            foreach (var child in children)
+            {
+                var accessible = child as Accessibility.IAccessible;
+                bool full = accessible != null;
+                if (!full && !(child is int)) return false;
+                var target = full ? accessible : parent;
+                var id = full ? 0 : child;
+                var state = target.get_accState(id);
+                if (state is int && ((int)state & 0x18000) != 0) continue; // Invisible or offscreen.
+                int x, y, width, height;
+                target.accLocation(out x, out y, out width, out height, id);
+                if (width <= 0 || height <= 0) continue;
+                var clipped = Rectangle.Intersect(bounds, new Rectangle(x, y, width, height));
+                if (clipped.Width > 0 && clipped.Height > 0) occupied.Add(clipped);
+            }
+            return true;
+        }
+        catch (COMException) { return false; }
     }
 
     private static bool SitsAbove(IntPtr window, IntPtr taskbar)
@@ -446,7 +626,7 @@ sealed class TaskbarWidget : Form
             }
         }
 
-        public void ShowText(string text, Rectangle taskbar, int center, float scale)
+        public void ShowText(string text, Rectangle taskbar, int center, float scale, bool vertical)
         {
             Text = text;
             message.Text = text;
@@ -456,8 +636,13 @@ sealed class TaskbarWidget : Form
             message.Location = new Point(1, 1);
             ClientSize = new Size(message.Width + 2, message.Height + 2);
             var screen = Screen.FromRectangle(taskbar).Bounds;
-            int x = Math.Max(screen.Left, Math.Min(center - Width / 2, screen.Right - Width));
-            int y = taskbar.Top >= screen.Top + Height + padding ? taskbar.Top - Height - padding : taskbar.Bottom + padding;
+            int x = vertical
+                ? taskbar.Right + Width + padding <= screen.Right ? taskbar.Right + padding : taskbar.Left - Width - padding
+                : center - Width / 2;
+            int y = vertical ? center - Height / 2
+                : taskbar.Top >= screen.Top + Height + padding ? taskbar.Top - Height - padding : taskbar.Bottom + padding;
+            x = Math.Max(screen.Left, Math.Min(x, screen.Right - Width));
+            y = Math.Max(screen.Top, Math.Min(y, screen.Bottom - Height));
             Location = new Point(x, y);
             if (!Visible) Show();
         }
@@ -491,8 +676,11 @@ sealed class TaskbarWidget : Form
     [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr window);
     [DllImport("user32.dll")] private static extern IntPtr GetWindow(IntPtr window, uint command);
     [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
-    [DllImport("user32.dll")] private static extern uint GetDpiForWindow(IntPtr window);
     [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+    [DllImport("oleacc.dll")] private static extern int AccessibleObjectFromWindow(IntPtr window, uint objectId, ref Guid iid,
+        [MarshalAs(UnmanagedType.Interface)] out object accessible);
+    [DllImport("oleacc.dll")] private static extern int AccessibleChildren(Accessibility.IAccessible accessible, int first, int count,
+        [Out, MarshalAs(UnmanagedType.LPArray, SizeParamIndex = 2, ArraySubType = UnmanagedType.Struct)] object[] children, out int obtained);
     [DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(IntPtr window, int attribute, out NativeRect rect, int size);
     [DllImport("gdi32.dll")] private static extern IntPtr CreateCompatibleDC(IntPtr dc);
     [DllImport("gdi32.dll")] private static extern IntPtr CreateDIBSection(IntPtr dc, ref DibHeader info, uint usage, out IntPtr bits, IntPtr section, uint offset);

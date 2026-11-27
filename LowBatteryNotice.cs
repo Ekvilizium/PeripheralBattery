@@ -47,7 +47,7 @@ sealed class LowBatteryNotice : Form
     public void ShowReadings(IList<Reading> readings, Rectangle workArea)
     {
         if (readings.Count == 0) return;
-        var lines = readings.Take(3).Select(reading => reading.Name + " · " + reading.Level + "%").ToList();
+        var lines = readings.Take(3).Select(reading => reading.Name + " · " + reading.PercentText).ToList();
         if (readings.Count > 3) lines.Add("Ещё устройств: " + (readings.Count - 3));
         body.Text = string.Join(Environment.NewLine, lines);
         body.Size = new Size(ClientSize.Width - 30, lines.Count * Font.Height + 8);

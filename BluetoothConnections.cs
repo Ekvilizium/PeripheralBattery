@@ -9,28 +9,33 @@ using Windows.Foundation;
 sealed class BluetoothConnections : IDisposable
 {
     private const string Connected = "System.Devices.Aep.IsConnected";
+    private const string BatteryLife = "System.Devices.BatteryLife";
+    private const string ChargingState = "System.Devices.ChargingState";
     private readonly List<Action> shutdown = new List<Action>();
 
     public BluetoothConnections(Action changed)
     {
-        Watch(BluetoothDevice.GetDeviceSelectorFromConnectionStatus(BluetoothConnectionStatus.Connected), changed);
-        Watch(BluetoothLEDevice.GetDeviceSelectorFromConnectionStatus(BluetoothConnectionStatus.Connected), changed);
+        Watch(() => BluetoothDevice.GetDeviceSelectorFromConnectionStatus(BluetoothConnectionStatus.Connected), changed);
+        Watch(() => BluetoothLEDevice.GetDeviceSelectorFromConnectionStatus(BluetoothConnectionStatus.Connected), changed);
     }
 
-    private void Watch(string selector, Action changed)
+    private void Watch(Func<string> selector, Action changed)
     {
         var detach = new List<Action>();
         DeviceWatcher watcher = null;
         try
         {
-            watcher = DeviceInformation.CreateWatcher(selector, new[] { Connected }, DeviceInformationKind.AssociationEndpoint);
+            watcher = DeviceInformation.CreateWatcher(selector(), new[] { Connected, BatteryLife, ChargingState },
+                DeviceInformationKind.AssociationEndpoint);
             detach.Add(Subscribe(watcher, "Added", new TypedEventHandler<DeviceWatcher, DeviceInformation>(
                 (sender, item) => { if (sender.Status == DeviceWatcherStatus.EnumerationCompleted) changed(); })));
             detach.Add(Subscribe(watcher, "Removed", new TypedEventHandler<DeviceWatcher, DeviceInformationUpdate>(
                 (sender, item) => { if (sender.Status == DeviceWatcherStatus.EnumerationCompleted) changed(); })));
             detach.Add(Subscribe(watcher, "Updated", new TypedEventHandler<DeviceWatcher, DeviceInformationUpdate>((sender, item) =>
             {
-                if (sender.Status == DeviceWatcherStatus.EnumerationCompleted && item.Properties.ContainsKey(Connected)) changed();
+                if (sender.Status == DeviceWatcherStatus.EnumerationCompleted &&
+                    (item.Properties.ContainsKey(Connected) || item.Properties.ContainsKey(BatteryLife) ||
+                     item.Properties.ContainsKey(ChargingState))) changed();
             })));
             // Reconcile connections that changed during the first enumeration.
             detach.Add(Subscribe(watcher, "EnumerationCompleted", new TypedEventHandler<DeviceWatcher, object>((sender, item) => changed())));

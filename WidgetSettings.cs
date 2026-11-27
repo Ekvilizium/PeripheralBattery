@@ -107,6 +107,8 @@ sealed class WidgetSettings
     {
         if (threshold == ThresholdFor(reading)) return;
         thresholds[reading.Id] = threshold;
+        // The next fresh reading should be evaluated against the newly selected threshold.
+        alerted.Remove(reading.Id);
     }
 
     public bool ObserveLowCharge(Reading reading, out bool changed)

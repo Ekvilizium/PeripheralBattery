@@ -1,10 +1,11 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.Linq;
 using System.Windows.Forms;
 
-sealed class DeviceOrderWindow : Form
+sealed class DeviceOrderWindow : SettingsDialog
 {
     private sealed class DeviceEntry
     {
@@ -15,76 +16,67 @@ sealed class DeviceOrderWindow : Form
 
     private readonly ListBox devices = new ListBox { Dock = DockStyle.Fill, IntegralHeight = false };
     private readonly TextBox alias = new TextBox { Dock = DockStyle.Top, MaxLength = 60 };
-    private readonly Button earlier = new Button { Text = "Выше", AutoSize = true };
-    private readonly Button later = new Button { Text = "Ниже", AutoSize = true };
+    private readonly DashboardButton earlier = new DashboardButton { Text = "↑ Выше", Size = new Size(74, 31) };
+    private readonly DashboardButton later = new DashboardButton { Text = "↓ Ниже", Size = new Size(74, 31) };
     private bool loadingAlias;
 
     public DeviceOrderWindow(IEnumerable<Reading> readings, WidgetSettings settings)
+        : base("Имена и порядок", new Size(615, 380), new Size(520, 335))
     {
-        Text = "Имена и порядок";
-        ShowIcon = false;
-        ShowInTaskbar = false;
-        StartPosition = FormStartPosition.CenterParent;
-        AutoScaleMode = AutoScaleMode.Dpi;
-        Font = SystemFonts.MessageBoxFont;
-        ClientSize = new Size(520, 350);
-        MinimumSize = new Size(370, 295);
-        MaximizeBox = false;
-        MinimizeBox = false;
+        var layout = CreateLayout();
+        layout.Controls.Add(CreateHeader("Имена и порядок", "Выберите устройство, чтобы изменить имя или положение в виджете."), 0, 0);
+        var editor = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty };
+        editor.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 58));
+        editor.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 42));
 
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(16), ColumnCount = 1, RowCount = 4 };
-        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-
-        var moveButtons = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, WrapContents = false };
+        var orderPanel = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3,
+            BackColor = Surface, Margin = new Padding(0, 0, 8, 0), Padding = new Padding(10, 0, 10, 8), TabIndex = 0 };
+        orderPanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 33));
+        orderPanel.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        orderPanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 39));
+        orderPanel.Controls.Add(new Label { Text = "Порядок в виджете", ForeColor = Secondary, Dock = DockStyle.Fill,
+            TextAlign = ContentAlignment.MiddleLeft, Margin = Padding.Empty }, 0, 0);
+        devices.Margin = Padding.Empty;
+        devices.TabIndex = 0;
+        orderPanel.Controls.Add(devices, 0, 1);
+        var moveButtons = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, Margin = new Padding(0, 8, 0, 0), TabIndex = 1 };
+        earlier.Margin = new Padding(0, 0, 7, 0);
+        later.Margin = Padding.Empty;
         moveButtons.Controls.Add(earlier);
         moveButtons.Controls.Add(later);
-        var editBox = new TableLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Margin = new Padding(3, 12, 3, 9) };
-        var label = new Label { Text = "Имя на виджете (можно оставить пустым)", AutoSize = true, Dock = DockStyle.Fill };
-        alias.AccessibleName = "Имя на виджете";
-        editBox.Controls.Add(label, 0, 0);
-        editBox.Controls.Add(alias, 0, 1);
+        orderPanel.Controls.Add(moveButtons, 0, 2);
 
-        var actions = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false };
-        var cancel = new Button { Text = "Отмена", AutoSize = true, DialogResult = DialogResult.Cancel };
-        var save = new Button { Text = "Сохранить", AutoSize = true, DialogResult = DialogResult.OK };
-        actions.Controls.Add(save);
-        actions.Controls.Add(cancel);
-        AcceptButton = save;
-        CancelButton = cancel;
-        if (!SystemInformation.HighContrast)
+        var namePanel = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4,
+            BackColor = Surface, Padding = new Padding(12, 0, 12, 12), Margin = new Padding(8, 0, 0, 0), TabIndex = 1 };
+        namePanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
+        namePanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
+        namePanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
+        namePanel.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        namePanel.Controls.Add(new Label { Text = "Имя в виджете", Font = Strong, Dock = DockStyle.Fill,
+            TextAlign = ContentAlignment.MiddleLeft, Margin = Padding.Empty }, 0, 0);
+        alias.AccessibleName = "Имя на виджете";
+        alias.Margin = Padding.Empty;
+        namePanel.Controls.Add(alias, 0, 1);
+        namePanel.Controls.Add(new Label { Text = "Пустое поле возвращает исходное имя.", ForeColor = Secondary,
+            Dock = DockStyle.Fill, AutoEllipsis = true, Margin = Padding.Empty }, 0, 2);
+
+        if (Dark)
         {
-            BackColor = WidgetMenuRenderer.Background;
-            ForeColor = WidgetMenuRenderer.Text;
-            devices.BackColor = WidgetMenuRenderer.Surface;
-            devices.ForeColor = WidgetMenuRenderer.Text;
+            devices.BackColor = Surface;
+            devices.ForeColor = ForeColor;
             devices.BorderStyle = BorderStyle.None;
             devices.DrawMode = DrawMode.OwnerDrawFixed;
-            devices.ItemHeight = Font.Height * 3;
             devices.DrawItem += DrawDevice;
-            alias.BackColor = WidgetMenuRenderer.Surface;
-            alias.ForeColor = WidgetMenuRenderer.Text;
+            DpiChanged += delegate { ResizeDeviceRows(); };
+            alias.BackColor = BackColor;
+            alias.ForeColor = ForeColor;
             alias.BorderStyle = BorderStyle.FixedSingle;
-            label.ForeColor = WidgetMenuRenderer.Muted;
-            foreach (var button in new[] { earlier, later, cancel, save })
-            {
-                bool confirm = button == save;
-                button.FlatStyle = FlatStyle.Flat;
-                button.MinimumSize = new Size(78, 32);
-                button.ForeColor = confirm ? WidgetMenuRenderer.Background : WidgetMenuRenderer.Text;
-                button.BackColor = confirm ? WidgetMenuRenderer.Accent : WidgetMenuRenderer.Surface;
-                button.FlatAppearance.BorderColor = confirm ? WidgetMenuRenderer.Accent : WidgetMenuRenderer.Border;
-                button.FlatAppearance.MouseOverBackColor = confirm ? Color.FromArgb(159, 240, 204) : WidgetMenuRenderer.Border;
-            }
         }
 
-        layout.Controls.Add(devices, 0, 0);
-        layout.Controls.Add(moveButtons, 0, 1);
-        layout.Controls.Add(editBox, 0, 2);
-        layout.Controls.Add(actions, 0, 3);
+        editor.Controls.Add(orderPanel, 0, 0);
+        editor.Controls.Add(namePanel, 1, 0);
+        layout.Controls.Add(editor, 0, 1);
+        layout.Controls.Add(CreateActions(), 0, 2);
         Controls.Add(layout);
 
         foreach (var device in readings)
@@ -94,7 +86,11 @@ sealed class DeviceOrderWindow : Form
         alias.TextChanged += delegate
         {
             var entry = devices.SelectedItem as DeviceEntry;
-            if (!loadingAlias && entry != null) entry.Alias = alias.Text;
+            if (!loadingAlias && entry != null)
+            {
+                entry.Alias = alias.Text;
+                devices.Invalidate(devices.GetItemRectangle(devices.SelectedIndex));
+            }
         };
         earlier.Click += delegate { MoveSelection(-1); };
         later.Click += delegate { MoveSelection(1); };
@@ -105,7 +101,12 @@ sealed class DeviceOrderWindow : Form
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
-        WidgetMenuRenderer.StyleCaption(Handle);
+        if (Dark) ResizeDeviceRows();
+    }
+
+    private void ResizeDeviceRows()
+    {
+        devices.ItemHeight = LogicalToDeviceUnits(44);
     }
 
     private void DrawDevice(object sender, DrawItemEventArgs e)
@@ -113,15 +114,33 @@ sealed class DeviceOrderWindow : Form
         if (e.Index < 0 || e.Index >= devices.Items.Count) return;
         var entry = (DeviceEntry)devices.Items[e.Index];
         bool selected = (e.State & DrawItemState.Selected) != 0;
-        using (var brush = new SolidBrush(selected ? WidgetMenuRenderer.Border : WidgetMenuRenderer.Surface))
-            e.Graphics.FillRectangle(brush, e.Bounds);
-        var line = Rectangle.Inflate(e.Bounds, -11, 0);
+        using (var brush = new SolidBrush(selected ? Line : Surface)) e.Graphics.FillRectangle(brush, e.Bounds);
+        var dividerColor = selected ? WidgetMenuRenderer.Accent : Line;
+        using (var divider = new Pen(dividerColor))
+        {
+            if (selected) e.Graphics.DrawLine(divider, e.Bounds.Left, e.Bounds.Top, e.Bounds.Left, e.Bounds.Bottom - 1);
+            else e.Graphics.DrawLine(divider, e.Bounds.Left, e.Bounds.Bottom - 1, e.Bounds.Right, e.Bounds.Bottom - 1);
+        }
+        var graphics = e.Graphics;
+        var state = graphics.Save();
+        float scale = DeviceDpi / 96f;
+        graphics.TranslateTransform(e.Bounds.Left + 10 * scale, e.Bounds.Top + (e.Bounds.Height - 16 * scale) / 2);
+        graphics.ScaleTransform(scale, scale);
+        graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        using (var pen = new Pen(selected ? WidgetMenuRenderer.Accent : Secondary, 1.35f)
+        { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
+            TaskbarWidget.DrawGlyph(graphics, pen, entry.Device.Kind, 8, 0);
+        graphics.Restore(state);
+
+        int left = LogicalToDeviceUnits(36);
+        var line = new Rectangle(e.Bounds.X + left, e.Bounds.Y, e.Bounds.Width - left - LogicalToDeviceUnits(7), e.Bounds.Height);
         line.Y += e.Bounds.Height / 2 - Font.Height - 1;
         line.Height = Font.Height + 2;
         const TextFormatFlags flags = TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine;
-        TextRenderer.DrawText(e.Graphics, entry.Device.Name, Font, line, WidgetMenuRenderer.Text, flags);
+        string name = string.IsNullOrWhiteSpace(entry.Alias) ? entry.Device.Name : entry.Alias.Trim();
+        TextRenderer.DrawText(e.Graphics, name, Strong, line, ForeColor, flags);
         line.Y += line.Height;
-        TextRenderer.DrawText(e.Graphics, entry.Device.Connection, Font, line, WidgetMenuRenderer.Muted, flags);
+        TextRenderer.DrawText(e.Graphics, entry.Device.Connection, Font, line, Secondary, flags);
         if ((e.State & DrawItemState.Focus) != 0) e.DrawFocusRectangle();
     }
 

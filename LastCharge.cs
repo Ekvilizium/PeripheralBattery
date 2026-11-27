@@ -43,9 +43,9 @@ sealed class LastCharge
             Reading sample;
             Sample previous;
             if (reading.Level.HasValue)
-                sample = reading.WithSample(reading.Level.Value, sampledAt, false);
+                sample = reading.WithSample(reading.Level.Value, reading.SampledAt ?? sampledAt, false);
             else if (lastSamples.TryGetValue(reading.Id, out previous))
-                sample = reading.WithSample(previous.Reading.Level.Value, previous.Reading.SampledAt.Value, true);
+                sample = reading.WithSample(previous.Reading.Level.Value, previous.Reading.SampledAt.Value, true, previous.Reading.Approximate);
             else sample = reading;
 
             result.Add(sample);
@@ -54,9 +54,8 @@ sealed class LastCharge
         foreach (var entry in lastSamples)
         {
             var previous = entry.Value;
-            if (previous.Reading.Kind == DeviceKind.Mouse &&
-                (previous.Reading.ProductCode == Native.X3ReceiverProduct || previous.Reading.ProductCode == Native.WiredX3Product) &&
-                sampledAt - previous.SeenAt <= TransferWindow && !connectedSamples.ContainsKey(entry.Key))
+            // A short disconnect should not discard a sample if the same device returns before its next report.
+            if (sampledAt - previous.SeenAt <= TransferWindow && !connectedSamples.ContainsKey(entry.Key))
                 connectedSamples.Add(entry.Key, previous);
         }
         lastSamples = connectedSamples;

@@ -16,9 +16,12 @@ $references = @(
     (Join-Path $wpf 'WindowsBase.dll')
     (Join-Path $metadata 'Windows.Devices.winmd')
     (Join-Path $metadata 'Windows.Foundation.winmd')
+    (Join-Path $metadata 'Windows.Gaming.winmd')
+    (Join-Path $metadata 'Windows.System.winmd')
     (Join-Path $metadata 'Windows.Storage.winmd')
 ) | ForEach-Object { '/reference:' + $_ }
 
 $sources = Get-ChildItem -LiteralPath $PSScriptRoot -Filter '*.cs' | ForEach-Object FullName
-& $compiler /nologo /target:winexe /optimize+ /codepage:65001 "/out:$OutputPath" $references $sources
+$manifest = Join-Path $PSScriptRoot 'app.manifest'
+& $compiler /nologo /target:winexe /platform:anycpu /optimize+ /codepage:65001 "/win32manifest:$manifest" "/out:$OutputPath" $references $sources
 if ($LASTEXITCODE -ne 0) { throw 'Build failed.' }

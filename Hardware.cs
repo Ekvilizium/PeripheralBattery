@@ -15,7 +15,7 @@ using Windows.Devices.Enumeration;
 using Windows.Foundation;
 using Windows.Storage.Streams;
 
-enum DeviceKind { Other, Mouse, Headphones, Keyboard }
+enum DeviceKind { Other, Mouse, Headphones, Keyboard, Gamepad, Speaker, Stylus, Phone, Watch }
 
 sealed class Reading
 {
@@ -25,11 +25,11 @@ sealed class Reading
     public readonly DateTimeOffset? SampledAt;
     public readonly bool IsStale;
     public readonly bool? Charging;
-    public readonly bool UsbPowered;
+    public readonly bool UsbPowered, Approximate;
 
     public Reading(string name, string connection, int? level, string status = "Нет данных о заряде", DeviceKind kind = DeviceKind.Other,
                    string id = null, string productCode = null, DateTimeOffset? sampledAt = null, bool isStale = false,
-                   bool? charging = null, bool usbPowered = false)
+                   bool? charging = null, bool usbPowered = false, bool approximate = false)
     {
         Name = name;
         Connection = connection;
@@ -40,23 +40,36 @@ sealed class Reading
         ProductCode = productCode;
         SampledAt = sampledAt;
         IsStale = isStale;
-        Charging = isStale ? null : charging;
+        Charging = charging;
         UsbPowered = usbPowered;
+        Approximate = approximate;
     }
 
-    public Reading WithSample(int level, DateTimeOffset sampledAt, bool isStale)
+    public string PercentText
     {
-        return new Reading(Name, Connection, level, Status, Kind, Id, ProductCode, sampledAt, isStale, Charging, UsbPowered);
+        get { return Level.HasValue ? (Approximate ? "≈" : "") + Level.Value + "%" : "—"; }
+    }
+
+    public Reading WithSample(int level, DateTimeOffset sampledAt, bool isStale, bool? approximate = null)
+    {
+        return new Reading(Name, Connection, level, Status, Kind, Id, ProductCode, sampledAt, isStale, Charging, UsbPowered,
+            approximate ?? Approximate);
+    }
+
+    public Reading WithoutFreshTelemetry()
+    {
+        return new Reading(Name, Connection, Level, "Ожидание обновления", Kind, Id, ProductCode, SampledAt, Level.HasValue,
+            approximate: Approximate);
     }
 
     public Reading WithName(string name)
     {
-        return new Reading(name, Connection, Level, Status, Kind, Id, ProductCode, SampledAt, IsStale, Charging, UsbPowered);
+        return new Reading(name, Connection, Level, Status, Kind, Id, ProductCode, SampledAt, IsStale, Charging, UsbPowered, Approximate);
     }
 
     public Reading WithId(string id)
     {
-        return new Reading(Name, Connection, Level, Status, Kind, id, ProductCode, SampledAt, IsStale, Charging, UsbPowered);
+        return new Reading(Name, Connection, Level, Status, Kind, id, ProductCode, SampledAt, IsStale, Charging, UsbPowered, Approximate);
     }
 
     public string SampleTime
@@ -68,12 +81,23 @@ sealed class Reading
 sealed class ScanResult
 {
     public readonly List<Reading> Readings;
-    public readonly bool BluetoothUnavailable;
+    public readonly bool BluetoothUnavailable, WindowsDevicesUnavailable;
 
-    public ScanResult(List<Reading> readings, bool bluetoothUnavailable)
+    public ScanResult(List<Reading> readings, bool bluetoothUnavailable, bool windowsDevicesUnavailable)
     {
         Readings = readings;
         BluetoothUnavailable = bluetoothUnavailable;
+        WindowsDevicesUnavailable = windowsDevicesUnavailable;
+    }
+
+    public string StatusMessage
+    {
+        get
+        {
+            if (BluetoothUnavailable && WindowsDevicesUnavailable) return "Проверка устройств завершилась частично";
+            if (WindowsDevicesUnavailable) return "Часть данных Windows недоступна";
+            return BluetoothUnavailable ? "Часть данных Bluetooth недоступна" : null;
+        }
     }
 }
 
@@ -81,13 +105,16 @@ static class Hardware
 {
     private const string Address = "System.Devices.Aep.DeviceAddress";
     private const string Container = "System.Devices.ContainerId";
+    private const string AssociationContainer = "System.Devices.Aep.ContainerId";
     private const string BatteryLife = "System.Devices.BatteryLife";
     private const string ChargingState = "System.Devices.ChargingState";
     private const string AppearanceCategory = "System.Devices.Aep.Bluetooth.Le.Appearance.Category";
     private const string AppearanceSubcategory = "System.Devices.Aep.Bluetooth.Le.Appearance.Subcategory";
     private const string ClassicMajorClass = "System.Devices.Aep.Bluetooth.Cod.Major";
     private const string ClassicMinorClass = "System.Devices.Aep.Bluetooth.Cod.Minor";
-    private static readonly Regex Mac = new Regex(@"(?<![0-9a-f])[0-9a-f]{12}(?![0-9a-f])", RegexOptions.IgnoreCase);
+    private static readonly Regex BluetoothInstanceAddress = new Regex(@"(?<![0-9a-f])[0-9a-f]{12}(?![0-9a-f])", RegexOptions.IgnoreCase);
+    private static readonly Regex EndpointAddress = new Regex(@"(?:[0-9a-f]{2}:){5}[0-9a-f]{2}$", RegexOptions.IgnoreCase);
+    private static readonly Guid LocalComputerContainer = new Guid("00000000-0000-0000-ffff-ffffffffffff");
     private static readonly Guid BatteryService = new Guid("0000180f-0000-1000-8000-00805f9b34fb");
     private static readonly Guid BatteryLevel = new Guid("00002a19-0000-1000-8000-00805f9b34fb");
     private static readonly Guid BatteryLevelStatus = new Guid("00002bed-0000-1000-8000-00805f9b34fb");
@@ -103,62 +130,130 @@ static class Hardware
     {
         var native = Task.Run(() =>
         {
-            var nodes = Native.ReadBatteryProperties();
-            return new { BatteryNodes = nodes, Usb = Native.ReadUsbDevices(nodes) };
+            bool windowsDevicesUnavailable = false;
+            var nodes = new List<Native.BatteryNode>();
+            IEnumerable<Reading> usb = new Reading[0];
+            try { nodes = Native.ReadBatteryProperties(); }
+            catch (Win32Exception) { windowsDevicesUnavailable = true; }
+            try { usb = Native.ReadUsbDevices(nodes); }
+            catch (Win32Exception) { windowsDevicesUnavailable = true; }
+            return new { BatteryNodes = nodes, Usb = usb, WindowsDevicesUnavailable = windowsDevicesUnavailable };
         });
-        var classic = Connected(BluetoothDevice.GetDeviceSelectorFromConnectionStatus(BluetoothConnectionStatus.Connected));
-        var le = Connected(BluetoothLEDevice.GetDeviceSelectorFromConnectionStatus(BluetoothConnectionStatus.Connected));
+        var classic = Connected(() => BluetoothDevice.GetDeviceSelectorFromConnectionStatus(BluetoothConnectionStatus.Connected));
+        var le = Connected(() => BluetoothLEDevice.GetDeviceSelectorFromConnectionStatus(BluetoothConnectionStatus.Connected));
         await Task.WhenAll(classic, le, native);
         var snapshot = await native;
         var classicDevices = await classic;
         var leDevices = await le;
-        var endpoints = (classicDevices ?? Enumerable.Empty<DeviceInformation>()).Concat(leDevices ?? Enumerable.Empty<DeviceInformation>());
-        var groups = endpoints.GroupBy(device => DeviceAddress(device) ?? ContainerId(device) ?? device.Id,
-                                       StringComparer.OrdinalIgnoreCase);
-        var bluetooth = await Task.WhenAll(groups.Select(async group =>
+        var endpoints = (classicDevices ?? Enumerable.Empty<DeviceInformation>()).Select(device => new BluetoothEndpoint(device, false))
+            .Concat((leDevices ?? Enumerable.Empty<DeviceInformation>()).Select(device => new BluetoothEndpoint(device, true)));
+        var groups = GroupBluetoothEndpoints(endpoints);
+        var bluetooth = await Task.WhenAll(groups.Select(group => ReadBluetooth(group, snapshot.BatteryNodes)));
+        var readings = await Task.Run(() =>
         {
-            var device = group.FirstOrDefault(item => !string.IsNullOrWhiteSpace(item.Name)) ?? group.First();
-            var containers = group.Select(item => Property(item, Container)).OfType<Guid>().Where(id => id != Guid.Empty).ToArray();
-            var level = group.Select(item => Percent(Property(item, BatteryLife))).FirstOrDefault(value => value.HasValue);
-            var charging = group.Select(item => DecodeChargingState(Property(item, ChargingState))).FirstOrDefault(value => value.HasValue);
-            if (!level.HasValue || !charging.HasValue)
+            var usb = UsbBatterySources.Merge(snapshot.Usb, BatteryTrayBackend.Read());
+            usb = UsbBatterySources.Merge(usb, HeadsetControlBackend.Read(usb));
+            return DistinguishMatchingNames(GamingBattery.Merge(usb.Concat(bluetooth)));
+        });
+        return new ScanResult(readings, classicDevices == null || leDevices == null, snapshot.WindowsDevicesUnavailable);
+    }
+
+    private sealed class BluetoothEndpoint
+    {
+        public readonly DeviceInformation Device;
+        public readonly string MacAddress;
+        public readonly Guid? PnpContainer, EndpointContainer;
+        public readonly bool LowEnergy;
+
+        public BluetoothEndpoint(DeviceInformation device, bool lowEnergy)
+        {
+            Device = device;
+            MacAddress = DeviceAddress(device);
+            PnpContainer = ValidContainer(Property(device, Container));
+            EndpointContainer = ValidContainer(Property(device, AssociationContainer));
+            LowEnergy = lowEnergy;
+        }
+    }
+
+    private static IEnumerable<List<BluetoothEndpoint>> GroupBluetoothEndpoints(IEnumerable<BluetoothEndpoint> endpoints)
+    {
+        var groups = new List<List<BluetoothEndpoint>>();
+        foreach (var endpoint in endpoints)
+        {
+            // One endpoint can connect groups that Windows identified by different keys.
+            var matches = groups.Where(group => group.Any(other =>
+                (endpoint.MacAddress != null && string.Equals(endpoint.MacAddress, other.MacAddress, StringComparison.OrdinalIgnoreCase)) ||
+                (endpoint.PnpContainer.HasValue && endpoint.PnpContainer == other.PnpContainer) ||
+                (endpoint.EndpointContainer.HasValue && endpoint.EndpointContainer == other.EndpointContainer) ||
+                string.Equals(endpoint.Device.Id, other.Device.Id, StringComparison.OrdinalIgnoreCase))).ToList();
+            if (matches.Count == 0)
             {
-                var node = snapshot.BatteryNodes.FirstOrDefault(item => containers.Contains(item.Container) ||
-                    Mac.Matches(item.Id).Cast<Match>().Any(match => match.Value.Equals(group.Key, StringComparison.OrdinalIgnoreCase)));
-                if (node != null)
+                groups.Add(new List<BluetoothEndpoint> { endpoint });
+                continue;
+            }
+            var combined = matches[0];
+            foreach (var match in matches.Skip(1))
+            {
+                combined.AddRange(match);
+                groups.Remove(match);
+            }
+            combined.Add(endpoint);
+        }
+        return groups;
+    }
+
+    private static async Task<Reading> ReadBluetooth(List<BluetoothEndpoint> endpoints, List<Native.BatteryNode> batteryNodes)
+    {
+        var name = endpoints.Select(endpoint => endpoint.Device.Name).FirstOrDefault(value => !string.IsNullOrWhiteSpace(value)) ??
+            "Устройство Bluetooth";
+        var kind = endpoints.Select(endpoint => BluetoothKind(endpoint.Device)).FirstOrDefault(value => value != DeviceKind.Other);
+        var addresses = new HashSet<string>(endpoints.Select(endpoint => endpoint.MacAddress).Where(value => value != null),
+            StringComparer.OrdinalIgnoreCase);
+        var containers = new HashSet<Guid>(endpoints.Select(endpoint => endpoint.PnpContainer)
+            .Where(value => value.HasValue).Select(value => value.Value));
+        var level = endpoints.Select(endpoint => Percent(Property(endpoint.Device, BatteryLife))).FirstOrDefault(value => value.HasValue);
+        var charging = endpoints.Select(endpoint => DecodeChargingState(Property(endpoint.Device, ChargingState)))
+            .FirstOrDefault(value => value.HasValue);
+        if (!level.HasValue || !charging.HasValue)
+        {
+            var node = batteryNodes.FirstOrDefault(item => containers.Contains(item.Container)) ??
+                batteryNodes.FirstOrDefault(item => item.Id.StartsWith("BTH", StringComparison.OrdinalIgnoreCase) &&
+                    BluetoothInstanceAddress.Matches(item.Id).Cast<Match>().Any(match => addresses.Contains(match.Value)));
+            if (node != null)
+            {
+                level = level ?? node.Level;
+                charging = charging ?? node.Charging;
+            }
+        }
+        if ((!level.HasValue || !charging.HasValue) && endpoints.Any(endpoint => endpoint.LowEnergy))
+        {
+            var ids = endpoints.Where(endpoint => endpoint.LowEnergy).Select(endpoint => endpoint.Device.Id).Distinct(StringComparer.OrdinalIgnoreCase);
+            var samples = new List<Tuple<int?, bool?>>();
+            using (var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8)))
+            {
+                foreach (var id in ids)
                 {
-                    level = level ?? node.Level;
-                    charging = charging ?? node.Charging;
+                    if (timeout.IsCancellationRequested) break;
+                    samples.Add(await ReadGatt(id, !level.HasValue, !charging.HasValue, timeout.Token));
                 }
             }
-            if (!level.HasValue || !charging.HasValue)
-            {
-                var leDevice = group.FirstOrDefault(item => item.Id.StartsWith("BluetoothLE#", StringComparison.OrdinalIgnoreCase));
-                if (leDevice != null)
-                {
-                    var gatt = await ReadGatt(leDevice.Id, !level.HasValue, !charging.HasValue);
-                    level = level ?? gatt.Item1;
-                    charging = charging ?? gatt.Item2;
-                }
-            }
-            var name = string.IsNullOrWhiteSpace(device.Name) ? "Устройство Bluetooth" : device.Name;
-            var kind = group.Select(BluetoothKind).FirstOrDefault(item => item != DeviceKind.Other);
-            var connection = group.All(item => item.Id.StartsWith("BluetoothLE#", StringComparison.OrdinalIgnoreCase))
-                ? "Bluetooth LE" : "Bluetooth";
-            return new Reading(name, connection, level, kind: kind == DeviceKind.Other ? GuessDeviceKind(name) : kind,
-                id: "bt:" + group.Key, charging: charging);
-        }));
-        var readings = DistinguishMatchingNames(snapshot.Usb.Concat(bluetooth));
-        return new ScanResult(readings, classicDevices == null || leDevices == null);
+            var gatt = CombineGattSamples(samples);
+            level = level ?? gatt.Item1;
+            charging = charging ?? gatt.Item2;
+        }
+        var key = endpoints.Select(endpoint => endpoint.MacAddress).FirstOrDefault(value => value != null) ??
+            ContainerKey(endpoints[0].PnpContainer) ?? ContainerKey(endpoints[0].EndpointContainer) ?? endpoints[0].Device.Id;
+        var connection = endpoints.All(endpoint => endpoint.LowEnergy) ? "Bluetooth LE" : "Bluetooth";
+        return new Reading(name, connection, level, kind: kind == DeviceKind.Other ? GuessDeviceKind(name) : kind,
+            id: "bt:" + key, charging: charging);
     }
 
     internal static List<Reading> DistinguishMatchingNames(IEnumerable<Reading> readings)
     {
         return readings.OrderBy(item => item.Connection).ThenBy(item => item.Name).ThenBy(item => item.Id, StringComparer.OrdinalIgnoreCase)
             .GroupBy(item => item.Connection + "\n" + item.Name, StringComparer.OrdinalIgnoreCase)
-            .SelectMany(group => group.Count() == 1 ? group : group.Select((item, index) => new Reading(
-                item.Name + " (" + (index + 1) + ")", item.Connection, item.Level, item.Status, item.Kind, item.Id, item.ProductCode,
-                item.SampledAt, item.IsStale, item.Charging, item.UsbPowered)))
+            .SelectMany(group => group.Count() == 1 ? group : group.Select((item, index) => item.WithName(
+                item.Name + " (" + (index + 1) + ")")))
             .ToList();
     }
 
@@ -174,16 +269,29 @@ static class Hardware
         {
             if (subtype == BluetoothLEAppearanceSubcategories.Keyboard) return DeviceKind.Keyboard;
             if (subtype == BluetoothLEAppearanceSubcategories.Mouse) return DeviceKind.Mouse;
+            if (subtype == 3 || subtype == 4) return DeviceKind.Gamepad;
+            if (subtype == 5 || subtype == 7) return DeviceKind.Stylus;
         }
+        if (category == 0x01) return DeviceKind.Phone;
+        if (category == 0x03) return DeviceKind.Watch;
+        if (category == 0x21 && subtype >= 1 && subtype <= 5) return DeviceKind.Speaker; // Audio Sink
         if (category == 0x25 && subtype >= 1 && subtype <= 4) return DeviceKind.Headphones; // Wearable Audio
-        if (major == (ushort)BluetoothMajorClass.AudioVideo &&
-            (minor == (ushort)BluetoothMinorClass.AudioVideoWearableHeadset ||
-             minor == (ushort)BluetoothMinorClass.AudioVideoHeadphones)) return DeviceKind.Headphones;
+        if (major == (ushort)BluetoothMajorClass.Phone) return DeviceKind.Phone;
+        if (major == (ushort)BluetoothMajorClass.Wearable && minor == (ushort)BluetoothMinorClass.WearableWristwatch) return DeviceKind.Watch;
+        if (major == (ushort)BluetoothMajorClass.AudioVideo)
+        {
+            if (minor == (ushort)BluetoothMinorClass.AudioVideoWearableHeadset ||
+                minor == (ushort)BluetoothMinorClass.AudioVideoHeadphones) return DeviceKind.Headphones;
+            if (minor == (ushort)BluetoothMinorClass.AudioVideoLoudspeaker) return DeviceKind.Speaker;
+        }
         if (major == (ushort)BluetoothMajorClass.Peripheral && minor.HasValue)
         {
             // Bits 4 and 5 of the six-bit minor class describe the input device.
             if ((minor.Value & 0x30) == 0x10) return DeviceKind.Keyboard;
             if ((minor.Value & 0x30) == 0x20 && (minor.Value & 0x0f) == 0) return DeviceKind.Mouse;
+            int peripheralType = minor.Value & 0x0f;
+            if (peripheralType == 1 || peripheralType == 2) return DeviceKind.Gamepad;
+            if (peripheralType == 5 || peripheralType == 7) return DeviceKind.Stylus;
         }
         return DeviceKind.Other;
     }
@@ -191,18 +299,23 @@ static class Hardware
     internal static DeviceKind GuessDeviceKind(string name)
     {
         if (Regex.IsMatch(name, "mouse|мышь|x3pro|mx master|mx anywhere", RegexOptions.IgnoreCase)) return DeviceKind.Mouse;
-        if (Regex.IsMatch(name, "headset|headphones|earbuds|buds|airpods|hyperx cloud|наушники", RegexOptions.IgnoreCase)) return DeviceKind.Headphones;
+        if (Regex.IsMatch(name, @"headset|headphones|earbuds|buds|airpods|hyperx cloud|\bg321\b|наушники|гарнитура", RegexOptions.IgnoreCase)) return DeviceKind.Headphones;
         if (Regex.IsMatch(name, "keyboard|клавиатура", RegexOptions.IgnoreCase)) return DeviceKind.Keyboard;
+        if (Regex.IsMatch(name, "gamepad|joystick|dualsense|dualshock|joy-con|wireless controller|xbox.*controller|геймпад", RegexOptions.IgnoreCase)) return DeviceKind.Gamepad;
+        if (Regex.IsMatch(name, "speaker|soundbar|колонка|саундбар", RegexOptions.IgnoreCase)) return DeviceKind.Speaker;
+        if (Regex.IsMatch(name, @"\bstylus\b|\b(?:surface|digital) pen\b|стилус", RegexOptions.IgnoreCase)) return DeviceKind.Stylus;
+        if (Regex.IsMatch(name, @"\b(?:smartphone|iphone)\b|смартфон", RegexOptions.IgnoreCase)) return DeviceKind.Phone;
+        if (Regex.IsMatch(name, @"\b(?:smartwatch|apple watch|galaxy watch)\b|смарт[- ]часы", RegexOptions.IgnoreCase)) return DeviceKind.Watch;
         return DeviceKind.Other;
     }
 
-    private static async Task<IEnumerable<DeviceInformation>> Connected(string selector)
+    private static async Task<IEnumerable<DeviceInformation>> Connected(Func<string> selector)
     {
         try
         {
             using (var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10)))
-                return await Complete(DeviceInformation.FindAllAsync(selector,
-                    new[] { Address, Container, BatteryLife, ChargingState, AppearanceCategory, AppearanceSubcategory,
+                return await Complete(DeviceInformation.FindAllAsync(selector(),
+                    new[] { Address, Container, AssociationContainer, BatteryLife, ChargingState, AppearanceCategory, AppearanceSubcategory,
                         ClassicMajorClass, ClassicMinorClass },
                     DeviceInformationKind.AssociationEndpoint), timeout.Token);
         }
@@ -236,18 +349,29 @@ static class Hardware
         return device.Properties.TryGetValue(key, out value) ? value : null;
     }
 
-    private static string ContainerId(DeviceInformation device)
+    private static Guid? ValidContainer(object value)
     {
-        var container = Property(device, Container) as Guid?;
-        return container.HasValue && container.Value != Guid.Empty ? container.Value.ToString() : null;
+        var container = value as Guid?;
+        return container == Guid.Empty || container == LocalComputerContainer ? null : container;
+    }
+
+    private static string ContainerKey(Guid? value)
+    {
+        return value.HasValue ? value.Value.ToString() : null;
     }
 
     private static string DeviceAddress(DeviceInformation device)
     {
         var address = Property(device, Address) as string;
-        if (!string.IsNullOrWhiteSpace(address)) return address.Replace(":", "").Replace("-", "");
-        var match = Regex.Match(device.Id, @"(?:[0-9a-f]{2}:){5}[0-9a-f]{2}$", RegexOptions.IgnoreCase);
-        return match.Success ? match.Value.Replace(":", "") : null;
+        var normalized = NormalizeAddress(address);
+        return normalized ?? NormalizeAddress(EndpointAddress.Match(device.Id).Value);
+    }
+
+    internal static string NormalizeAddress(string address)
+    {
+        if (string.IsNullOrWhiteSpace(address)) return null;
+        address = address.Trim().Replace(":", "").Replace("-", "");
+        return address != "000000000000" && address.Length == 12 && address.All(Uri.IsHexDigit) ? address : null;
     }
 
     private static int? Percent(object value)
@@ -256,32 +380,22 @@ static class Hardware
         return value != null && int.TryParse(value.ToString(), out level) && level >= 0 && level <= 100 ? (int?)level : null;
     }
 
-    private static async Task<Tuple<int?, bool?>> ReadGatt(string id, bool needLevel, bool needCharging)
+    private static async Task<Tuple<int?, bool?>> ReadGatt(string id, bool needLevel, bool needCharging, CancellationToken token)
     {
-        var levels = new List<int>();
-        bool? charging = null;
+        var samples = new List<Tuple<int?, bool?>>();
         try
         {
-            using (var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8)))
-            using (var device = await Complete(BluetoothLEDevice.FromIdAsync(id), timeout.Token))
+            using (var device = await Complete(BluetoothLEDevice.FromIdAsync(id), token))
             {
                 if (device == null || device.ConnectionStatus != BluetoothConnectionStatus.Connected) return Tuple.Create<int?, bool?>(null, null);
-                var services = await Complete(device.GetGattServicesForUuidAsync(BatteryService, BluetoothCacheMode.Cached), timeout.Token);
+                var services = await Complete(device.GetGattServicesForUuidAsync(BatteryService, BluetoothCacheMode.Cached), token);
                 if (services.Status != GattCommunicationStatus.Success) return Tuple.Create<int?, bool?>(null, null);
                 try
                 {
                     foreach (var service in services.Services)
                     {
-                        if (needLevel)
-                        {
-                            var value = await ReadGattValue(service, BatteryLevel, timeout.Token);
-                            if (value != null && value.Length == 1 && value[0] <= 100) levels.Add(value[0]);
-                        }
-                        if (needCharging && charging != true)
-                        {
-                            var state = DecodeGattCharge(await ReadGattValue(service, BatteryLevelStatus, timeout.Token));
-                            charging = state ?? charging;
-                        }
+                        if (token.IsCancellationRequested) break;
+                        samples.Add(await ReadGattBattery(service, needLevel, needCharging, token));
                     }
                 }
                 finally
@@ -293,29 +407,81 @@ static class Hardware
         catch (OperationCanceledException) { }
         catch (UnauthorizedAccessException) { }
         catch (COMException) { }
-        return Tuple.Create(levels.Count == 0 ? (int?)null : levels.Min(), charging);
+        return CombineGattSamples(samples);
+    }
+
+    internal static Tuple<int?, bool?> CombineGattSamples(IEnumerable<Tuple<int?, bool?>> samples)
+    {
+        var batteries = samples.ToList();
+        int? lowest = batteries.Min(item => item.Item1);
+        // When we show the lowest level, the charge status refers to that battery.
+        var charging = batteries.Where(item => item.Item1 == lowest && item.Item2.HasValue).Select(item => item.Item2.Value).ToList();
+        return Tuple.Create(lowest, charging.Count == 0 ? (bool?)null : charging.All(value => value));
+    }
+
+    private static async Task<Tuple<int?, bool?>> ReadGattBattery(GattDeviceService service, bool needLevel, bool needCharging,
+        CancellationToken token)
+    {
+        int? level = null;
+        bool? charging = null;
+        try
+        {
+            if (needLevel)
+            {
+                var value = await ReadGattValue(service, BatteryLevel, token);
+                if (value != null && value.Length == 1 && value[0] <= 100) level = value[0];
+            }
+            if (needCharging || (needLevel && !level.HasValue))
+            {
+                var status = await ReadGattValue(service, BatteryLevelStatus, token);
+                int? statusLevel;
+                var present = DecodeGattStatus(status, out statusLevel, out charging);
+                if (present == false) level = null;
+                else if (needLevel) level = level ?? statusLevel;
+            }
+        }
+        catch (OperationCanceledException) { }
+        return Tuple.Create(level, charging);
     }
 
     private static async Task<byte[]> ReadGattValue(GattDeviceService service, Guid uuid, CancellationToken token)
     {
-        var result = await Complete(service.GetCharacteristicsForUuidAsync(uuid, BluetoothCacheMode.Cached), token);
-        if (result.Status != GattCommunicationStatus.Success) return null;
-        foreach (var item in result.Characteristics)
+        try
         {
-            var value = await Complete(item.ReadValueAsync(BluetoothCacheMode.Uncached), token);
-            if (value.Status != GattCommunicationStatus.Success || value.Value.Length > 32) continue;
-            var bytes = new byte[value.Value.Length];
-            using (var reader = DataReader.FromBuffer(value.Value)) reader.ReadBytes(bytes);
-            return bytes;
+            token.ThrowIfCancellationRequested();
+            var result = await Complete(service.GetCharacteristicsForUuidAsync(uuid, BluetoothCacheMode.Cached), token);
+            if (result.Status != GattCommunicationStatus.Success) return null;
+            foreach (var item in result.Characteristics)
+            {
+                if ((item.CharacteristicProperties & GattCharacteristicProperties.Read) == 0) continue;
+                token.ThrowIfCancellationRequested();
+                var value = await Complete(item.ReadValueAsync(BluetoothCacheMode.Uncached), token);
+                if (value.Status != GattCommunicationStatus.Success || value.Value == null || value.Value.Length > 32) continue;
+                var bytes = new byte[value.Value.Length];
+                using (var reader = DataReader.FromBuffer(value.Value)) reader.ReadBytes(bytes);
+                return bytes;
+            }
         }
+        catch (UnauthorizedAccessException) { }
+        catch (COMException) { }
         return null;
     }
 
-    internal static bool? DecodeGattCharge(byte[] status)
+    internal static bool? DecodeGattStatus(byte[] status, out int? level, out bool? charging)
     {
-        if (status == null || status.Length < 3 || (status[1] & 1) == 0) return null;
-        int chargeState = (status[1] >> 5) & 3; // BAS 1.1 Battery Level Status, Power State bits 5–6.
-        return chargeState == 0 ? (bool?)null : chargeState == 1;
+        level = null;
+        charging = null;
+        if (status == null || status.Length < 3) return null;
+        // BAS 1.1 uses an optional two-byte Identifier before the optional percentage.
+        int levelOffset = (status[0] & 1) == 0 ? 3 : 5;
+        bool hasLevel = (status[0] & 2) != 0;
+        int expectedLength = levelOffset + (hasLevel ? 1 : 0) + ((status[0] & 4) != 0 ? 1 : 0);
+        if (status.Length < expectedLength) return null;
+        if ((status[1] & 1) == 0) return false;
+        int chargeState = (status[1] >> 5) & 3;
+        charging = chargeState == 0 ? (bool?)null : chargeState == 1;
+        if (hasLevel && status[levelOffset] <= 100) level = status[levelOffset];
+        return true;
     }
 }
 
@@ -327,6 +493,7 @@ static partial class Native
         public Guid Container;
         public int Level;
         public bool? Charging;
+        public string Name;
     }
 
     public static List<BatteryNode> ReadBatteryProperties()
@@ -335,7 +502,6 @@ static partial class Native
         var battery = new PropertyKey("104ea319-6ee2-4701-bd47-8ddbf425bbe5", 2);
         var batteryLife = new PropertyKey("49cd1f76-5626-4b17-a4e8-18b4aa1a2213", 10);
         var chargingState = new PropertyKey("49cd1f76-5626-4b17-a4e8-18b4aa1a2213", 11);
-        var container = new PropertyKey("8c7ed206-3f8a-4827-b3ab-ae9e1faefc6c", 2);
         var set = SetupDiGetClassDevsW(IntPtr.Zero, null, IntPtr.Zero, 0x06); // Present, all classes
         if (set == new IntPtr(-1)) throw new Win32Exception();
         try
@@ -345,19 +511,17 @@ static partial class Native
             var id = new StringBuilder(256);
             for (uint index = 0; SetupDiEnumDeviceInfo(set, index, ref data); index++)
             {
-                uint type, size;
-                if (!SetupDiGetDevicePropertyW(set, ref data, ref battery, out type, buffer, buffer.Length, out size, 0) &&
-                    !SetupDiGetDevicePropertyW(set, ref data, ref batteryLife, out type, buffer, buffer.Length, out size, 0)) continue;
-                int level;
-                if (type == 3 && size == 1) level = buffer[0]; // DEVPROP_TYPE_BYTE
-                else if ((type == 6 || type == 7) && size == 4) level = BitConverter.ToInt32(buffer, 0);
-                else continue;
-                if (level < 0 || level > 100 || !SetupDiGetDeviceInstanceIdW(set, ref data, id, id.Capacity, IntPtr.Zero)) continue;
-                var containerId = SetupDiGetDevicePropertyW(set, ref data, ref container, out type, buffer, buffer.Length, out size, 0)
-                    && type == 13 && size == 16 ? new Guid(buffer) : Guid.Empty;
-                bool? charging = SetupDiGetDevicePropertyW(set, ref data, ref chargingState, out type, buffer, buffer.Length, out size, 0)
-                    && type == 3 && size == 1 ? Hardware.DecodeChargingState(buffer[0]) : null;
-                result.Add(new BatteryNode { Id = id.ToString(), Container = containerId, Level = level, Charging = charging });
+                var level = ReadInteger(set, ref data, batteryLife, buffer);
+                if (!level.HasValue || level < 0 || level > 100) level = ReadInteger(set, ref data, battery, buffer);
+                if (!level.HasValue || level < 0 || level > 100 ||
+                    !SetupDiGetDeviceInstanceIdW(set, ref data, id, id.Capacity, IntPtr.Zero)) continue;
+                var containerId = ReadContainer(set, ref data);
+                var charging = Hardware.DecodeChargingState(ReadInteger(set, ref data, chargingState, buffer));
+                result.Add(new BatteryNode
+                {
+                    Id = id.ToString(), Container = containerId, Level = level.Value, Charging = charging,
+                    Name = ReadDeviceName(set, ref data)
+                });
             }
             if (Marshal.GetLastWin32Error() != 259) throw new Win32Exception();
         }
@@ -365,13 +529,21 @@ static partial class Native
         return result;
     }
 
+    private static int? ReadInteger(IntPtr set, ref DeviceData data, PropertyKey key, byte[] buffer)
+    {
+        uint type, size;
+        if (!SetupDiGetDevicePropertyW(set, ref data, ref key, out type, buffer, buffer.Length, out size, 0)) return null;
+        if (type == 3 && size == 1) return buffer[0]; // DEVPROP_TYPE_BYTE
+        if ((type == 6 || type == 7) && size == 4) return BitConverter.ToInt32(buffer, 0);
+        return null;
+    }
+
     public static IEnumerable<Reading> ReadUsbDevices(List<BatteryNode> batteryNodes, ISet<string> receiverIds = null)
     {
         var result = receiverIds == null ? ReadUsbAudio(batteryNodes) : new Dictionary<string, Reading>(StringComparer.OrdinalIgnoreCase);
         Guid wiredContainer = Guid.Empty;
         var handled = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var mouseCollections = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var keyboardCollections = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var collectionKinds = new Dictionary<string, HashSet<DeviceKind>>(StringComparer.OrdinalIgnoreCase);
         var name = "Беспроводная мышь";
         Guid hid;
         HidD_GetHidGuid(out hid);
@@ -383,17 +555,26 @@ static partial class Native
             for (uint index = 0; SetupDiEnumDeviceInterfaces(set, IntPtr.Zero, ref hid, index, ref data); index++)
             {
                 Guid container;
-                var path = InterfacePath(set, ref data, out container);
+                string instance;
+                var path = InterfacePath(set, ref data, out container, out instance);
                 if (path == null || path.IndexOf("hid#vid_", StringComparison.OrdinalIgnoreCase) < 0) continue;
-                var id = UsbId(container, path);
+                var id = UsbId(container, instance ?? path);
                 if (handled.Contains(id)) continue;
                 var productCode = UsbProductCode(path);
                 var mouse = productCode == X3ReceiverProduct;
                 var headset = productCode == "03F0:06BE" || productCode == "03F0:02CC";
                 if (receiverIds != null && ((!mouse && !headset) || !receiverIds.Contains(id))) continue;
+                Reading currentVendor;
+                if (!result.TryGetValue(id, out currentVendor) || !currentVendor.Level.HasValue)
+                {
+                    var vendor = ReadKnownReceiver(path, id, productCode);
+                    if (vendor != null && (currentVendor == null || vendor.Level.HasValue || vendor.Charging == true ||
+                        currentVendor.Connection == "USB · аудио"))
+                        result[id] = vendor;
+                }
                 if (productCode == WiredX3Product && path.IndexOf("&mi_02", StringComparison.OrdinalIgnoreCase) >= 0)
                 {
-                    var wired = ReadWiredX3(path, id, container, batteryNodes);
+                    var wired = ReadWiredX3(path, id, instance, container, batteryNodes);
                     if (wired != null)
                     {
                         result[id] = wired;
@@ -404,10 +585,17 @@ static partial class Native
                 }
                 if (!mouse && !headset)
                 {
+                    // This XInput identity is shared. Reading the generic gamepad collection can interrupt input.
+                    if (productCode == "2DC8:310B") continue;
                     DeviceKind collectionKind;
-                    var standard = ReadStandardHid(path, id, container, batteryNodes, out collectionKind);
-                    if (collectionKind == DeviceKind.Mouse) mouseCollections.Add(id);
-                    if (collectionKind == DeviceKind.Keyboard) keyboardCollections.Add(id);
+                    var standard = ReadStandardHid(path, id, instance, container, batteryNodes, out collectionKind);
+                    if (collectionKind != DeviceKind.Other)
+                    {
+                        HashSet<DeviceKind> kinds;
+                        if (!collectionKinds.TryGetValue(id, out kinds))
+                            collectionKinds.Add(id, kinds = new HashSet<DeviceKind>());
+                        kinds.Add(collectionKind);
+                    }
                     if (standard != null)
                     {
                         Reading current;
@@ -456,13 +644,28 @@ static partial class Native
             if (Marshal.GetLastWin32Error() != 259) throw new Win32Exception();
         }
         finally { SetupDiDestroyDeviceInfoList(set); }
+        if (receiverIds == null)
+        {
+            AddWindowsUsbReadings(result, batteryNodes);
+            var logitech = ReadLogitechBatteries();
+            foreach (var receiver in result.Values.Where(reading => IsLogitechBatteryReceiver(reading.ProductCode) &&
+                !reading.Level.HasValue && logitech.Any(device =>
+                    device.Id.StartsWith(reading.Id + ":logi:", StringComparison.OrdinalIgnoreCase))).ToList())
+                result.Remove(receiver.Id);
+            foreach (var device in logitech)
+            {
+                Reading existing;
+                if (device.Level.HasValue || !result.TryGetValue(device.Id, out existing) || !existing.Level.HasValue)
+                    result[device.Id] = device;
+            }
+        }
         foreach (var reading in result.Values.Where(item => item.Kind == DeviceKind.Other).ToList())
         {
-            bool mouse = mouseCollections.Contains(reading.Id);
-            bool keyboard = keyboardCollections.Contains(reading.Id);
-            if (mouse != keyboard)
+            HashSet<DeviceKind> kinds;
+            if (collectionKinds.TryGetValue(reading.Id, out kinds) && kinds.Count == 1)
                 result[reading.Id] = new Reading(reading.Name, reading.Connection, reading.Level, reading.Status,
-                    mouse ? DeviceKind.Mouse : DeviceKind.Keyboard, reading.Id, reading.ProductCode, charging: reading.Charging);
+                    kinds.Single(), reading.Id, reading.ProductCode, reading.SampledAt, reading.IsStale,
+                    reading.Charging, reading.UsbPowered, reading.Approximate);
         }
         if (receiverIds == null && wiredContainer != Guid.Empty)
         {
@@ -478,6 +681,23 @@ static partial class Native
             }
         }
         return result.Values.ToList();
+    }
+
+    private static Reading ReadKnownReceiver(string path, string id, string productCode)
+    {
+        try
+        {
+            if (IsBarracudaReceiver(productCode)) return TryReadRazerBattery(path, id, productCode);
+            if (IsExtendedReceiver(productCode)) return TryReadExtendedReceiver(path, id, productCode);
+            if (IsAdditionalReceiver(productCode)) return TryReadAdditionalReceiver(path, id, productCode);
+            if (productCode == DarkrimProduct) return ReadDarkrimBattery(path, id);
+            if (productCode == IcarusProduct) return ReadIcarusBattery(path, id);
+            if (productCode == G321Product) return TryReadG321Battery(path, id);
+            return TryReadMoreHeadsetBattery(path, id, productCode) ?? TryReadMorePeripheralBattery(path, id, productCode);
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+        return null;
     }
 
     private static int? QueryHeadset(SafeFileHandle handle, HidCaps caps, out bool? charging)
@@ -563,9 +783,10 @@ static partial class Native
         return value >= 1 && value <= 100 ? (int?)value : null;
     }
 
-    private static string InterfacePath(IntPtr set, ref DeviceData data, out Guid container)
+    private static string InterfacePath(IntPtr set, ref DeviceData data, out Guid container, out string instance)
     {
         container = Guid.Empty;
+        instance = null;
         int size;
         SetupDiGetDeviceInterfaceDetailW(set, ref data, IntPtr.Zero, 0, out size, IntPtr.Zero);
         if (size < 8) return null;
@@ -576,7 +797,14 @@ static partial class Native
             var device = new DeviceData { Size = Marshal.SizeOf(typeof(DeviceData)) };
             if (!SetupDiGetDeviceInterfaceDetailW(set, ref data, buffer, size, out size, ref device)) return null;
             container = ReadContainer(set, ref device);
-            return Marshal.PtrToStringUni(IntPtr.Add(buffer, 4));
+            var path = Marshal.PtrToStringUni(IntPtr.Add(buffer, 4));
+            if (path != null && path.StartsWith(@"\\?\hid#vid_", StringComparison.OrdinalIgnoreCase))
+            {
+                var id = new StringBuilder(256);
+                if (SetupDiGetDeviceInstanceIdW(set, ref device, id, id.Capacity, IntPtr.Zero)) instance = id.ToString();
+                if (container == Guid.Empty) instance = FindUsbRootInstance(device.FlagsOrInstance) ?? instance;
+            }
+            return path;
         }
         finally { Marshal.FreeHGlobal(buffer); }
     }
@@ -592,8 +820,19 @@ static partial class Native
     [StructLayout(LayoutKind.Sequential)]
     private struct DeviceData { public int Size; public Guid Class; public uint FlagsOrInstance; public IntPtr Reserved; }
 
-    [StructLayout(LayoutKind.Sequential, Size = 64)]
-    private struct HidCaps { public ushort Usage, UsagePage, InputLength, OutputLength, FeatureLength; }
+    [StructLayout(LayoutKind.Explicit, Size = 64)]
+    private struct HidCaps
+    {
+        [FieldOffset(0)] public ushort Usage;
+        [FieldOffset(2)] public ushort UsagePage;
+        [FieldOffset(4)] public ushort InputLength;
+        [FieldOffset(6)] public ushort OutputLength;
+        [FieldOffset(8)] public ushort FeatureLength;
+        [FieldOffset(46)] public ushort InputButtonCount;
+        [FieldOffset(48)] public ushort InputValueCount;
+        [FieldOffset(58)] public ushort FeatureButtonCount;
+        [FieldOffset(60)] public ushort FeatureValueCount;
+    }
 
     [DllImport("setupapi.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern IntPtr SetupDiGetClassDevsW(IntPtr cls, string enumerator, IntPtr window, uint flags);

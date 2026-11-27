@@ -5,22 +5,23 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
-enum MenuIcon { Devices, Refresh, Visibility, Order, Charge, Alert, Startup, Copy, Exit }
+enum MenuIcon { Devices, Refresh, Visibility, Order, Charge, Alert, Startup, Copy, Exit, Search, Settings, Filter }
 
 sealed class WidgetMenuRenderer : ToolStripProfessionalRenderer
 {
-    internal static readonly Color Background = Color.FromArgb(26, 34, 44);
-    internal static readonly Color Surface = Color.FromArgb(33, 43, 55);
-    internal static readonly Color Border = Color.FromArgb(58, 74, 90);
-    internal static readonly Color Text = Color.FromArgb(237, 244, 249);
-    internal static readonly Color Muted = Color.FromArgb(169, 188, 204);
+    internal static readonly Color Background = Color.FromArgb(22, 25, 30);
+    internal static readonly Color Surface = Color.FromArgb(32, 36, 43);
+    internal static readonly Color Border = Color.FromArgb(52, 58, 69);
+    internal static readonly Color Text = Color.FromArgb(240, 243, 248);
+    internal static readonly Color Muted = Color.FromArgb(170, 178, 192);
     internal static readonly Color Accent = Color.FromArgb(126, 232, 184);
-    private static readonly Color Selection = Color.FromArgb(47, 65, 78);
+    internal static readonly Color Warning = Color.FromArgb(255, 188, 140);
+    private static readonly Color Selection = Color.FromArgb(42, 48, 57);
     private static readonly Color Danger = Color.FromArgb(255, 161, 156);
 
     internal static void StyleCaption(IntPtr window)
     {
-        if (SystemInformation.HighContrast) return;
+        if (SystemInformation.HighContrast || !WindowsCompatibility.SupportsCaptionColors) return;
         int caption = ColorTranslator.ToWin32(Background);
         int title = ColorTranslator.ToWin32(Text);
         DwmSetWindowAttribute(window, 35, ref caption, sizeof(int)); // DWMWA_CAPTION_COLOR
@@ -139,7 +140,8 @@ sealed class WidgetMenuRenderer : ToolStripProfessionalRenderer
 
     private static bool HasToggle(ToolStripItem item)
     {
-        return Equals(item.Tag, MenuIcon.Charge) || Equals(item.Tag, MenuIcon.Startup) || item.Tag is DeviceKind;
+        var menuItem = item as ToolStripMenuItem;
+        return (menuItem != null && menuItem.CheckOnClick) || Equals(item.Tag, MenuIcon.Startup);
     }
 
     protected override void OnRenderArrow(ToolStripArrowRenderEventArgs e)
@@ -219,6 +221,21 @@ sealed class WidgetMenuRenderer : ToolStripProfessionalRenderer
                 g.DrawLines(p, new[] { new PointF(8, 2), new PointF(2, 2), new PointF(2, 14), new PointF(8, 14) });
                 g.DrawLine(p, 5.5f, 8, 14.5f, 8);
                 g.DrawLines(p, new[] { new PointF(11, 4.5f), new PointF(14.5f, 8), new PointF(11, 11.5f) });
+                break;
+            case MenuIcon.Search:
+                g.DrawEllipse(p, 2, 2, 8.5f, 8.5f);
+                g.DrawLine(p, 9.5f, 9.5f, 14, 14);
+                break;
+            case MenuIcon.Settings:
+                g.DrawLine(p, 1.5f, 4, 5, 4);
+                g.DrawLine(p, 8, 4, 14.5f, 4);
+                g.DrawLine(p, 1.5f, 12, 8.5f, 12);
+                g.DrawLine(p, 11.5f, 12, 14.5f, 12);
+                g.DrawEllipse(p, 5, 2.5f, 3, 3);
+                g.DrawEllipse(p, 8.5f, 10.5f, 3, 3);
+                break;
+            case MenuIcon.Filter:
+                g.DrawLines(p, new[] { new PointF(3.5f, 6), new PointF(8, 10.5f), new PointF(12.5f, 6) });
                 break;
         }
     }
