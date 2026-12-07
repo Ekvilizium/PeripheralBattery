@@ -5,19 +5,32 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
-enum MenuIcon { Devices, Refresh, Visibility, Order, Charge, Alert, Startup, Copy, Exit, Search, Settings, Filter }
+enum MenuIcon { Devices, Refresh, Visibility, Order, Charge, Alert, Startup, Copy, Exit, Search, Settings, Diagnostics, Help, More }
 
 sealed class WidgetMenuRenderer : ToolStripProfessionalRenderer
 {
-    internal static readonly Color Background = Color.FromArgb(22, 25, 30);
-    internal static readonly Color Surface = Color.FromArgb(32, 36, 43);
-    internal static readonly Color Border = Color.FromArgb(52, 58, 69);
-    internal static readonly Color Text = Color.FromArgb(240, 243, 248);
-    internal static readonly Color Muted = Color.FromArgb(170, 178, 192);
-    internal static readonly Color Accent = Color.FromArgb(126, 232, 184);
-    internal static readonly Color Warning = Color.FromArgb(255, 188, 140);
-    private static readonly Color Selection = Color.FromArgb(42, 48, 57);
-    private static readonly Color Danger = Color.FromArgb(255, 161, 156);
+    internal static readonly Color Background = Color.FromArgb(20, 17, 27);
+    internal static readonly Color Surface = Color.FromArgb(29, 24, 40);
+    internal static readonly Color Border = Color.FromArgb(59, 47, 77);
+    internal static readonly Color Text = Color.FromArgb(246, 241, 251);
+    internal static readonly Color Muted = Color.FromArgb(185, 173, 202);
+    internal static readonly Color Accent = Color.FromArgb(185, 155, 255);
+    internal static readonly Color Warning = Color.FromArgb(255, 133, 149);
+    internal static readonly Color Selection = Color.FromArgb(50, 37, 72);
+    private const int MenuRadius = 19;
+    private const int RowInset = 9;
+    private const int TextStart = 48;
+    private const int EndSpace = 28;
+    private const int ControlSpace = 60;
+
+    private sealed class MenuGap : ToolStripLabel
+    {
+        public MenuGap()
+        {
+            AutoSize = false;
+            Margin = Padding.Empty;
+        }
+    }
 
     internal static void StyleCaption(IntPtr window)
     {
@@ -34,37 +47,70 @@ sealed class WidgetMenuRenderer : ToolStripProfessionalRenderer
     public static void Style(ToolStripDropDownMenu popup, Font font)
     {
         popup.Font = font;
-        popup.ShowImageMargin = true;
-        popup.ShowCheckMargin = false;
-        var renderer = new WidgetMenuRenderer();
-        popup.Opening += delegate
-        {
-            bool custom = !SystemInformation.HighContrast;
-            popup.Renderer = custom ? (ToolStripRenderer)renderer : new ToolStripSystemRenderer();
-            popup.ShowCheckMargin = !custom;
-            int scale = popup.DeviceDpi;
-            foreach (ToolStripItem item in popup.Items)
-            {
-                if (item is ToolStripSeparator) continue;
-                item.Padding = custom ? new Padding(0, 6 * scale / 96, 44 * scale / 96, 6 * scale / 96) : Padding.Empty;
-            }
-            var textWidth = popup.Items.OfType<ToolStripMenuItem>()
-                .Select(item => TextRenderer.MeasureText(item.Text, item.Font, Size.Empty, TextFormatFlags.SingleLine).Width)
-                .DefaultIfEmpty().Max();
-            popup.MinimumSize = custom ? new Size(textWidth + 100 * scale / 96, 0) : Size.Empty;
-            Shape(popup);
-        };
+        popup.ShowItemToolTips = true;
+        popup.DropShadowEnabled = true;
+        PrepareMenu(popup);
+        popup.Opening += delegate { PrepareMenu(popup); };
         popup.SizeChanged += delegate { Shape(popup); };
+    }
+
+    internal static void PrepareMenu(ToolStripDropDownMenu popup)
+    {
+        bool custom = !SystemInformation.HighContrast;
+        int dpi = popup.DeviceDpi;
+        popup.SuspendLayout();
+        try
+        {
+            if (custom && !(popup.Renderer is WidgetMenuRenderer)) popup.Renderer = new WidgetMenuRenderer();
+            if (!custom && !(popup.Renderer is ToolStripSystemRenderer)) popup.Renderer = new ToolStripSystemRenderer();
+            popup.ShowImageMargin = false;
+            popup.ShowCheckMargin = !custom;
+            UpdateMenuSpacing(popup, dpi, custom);
+
+            int maxWidth = Pixels(412, dpi);
+            int size = Pixels(270, dpi);
+            foreach (var item in popup.Items.OfType<ToolStripMenuItem>())
+            {
+                item.Padding = custom ? new Padding(0, Pixels(9, dpi), Pixels(80, dpi), Pixels(9, dpi)) : Padding.Empty;
+                if (!item.Available) continue;
+                var caption = item.Text.Replace("&&", "&");
+                int room = Pixels(TextStart + (HasToggle(item) || item.HasDropDownItems ? ControlSpace : EndSpace), dpi);
+                int width = TextRenderer.MeasureText(caption, item.Font, Size.Empty, TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix).Width + room;
+                if (custom && width > maxWidth) item.ToolTipText = caption;
+                size = Math.Max(size, width);
+            }
+            popup.MinimumSize = custom ? new Size(Math.Min(size, maxWidth), 0) : Size.Empty;
+            popup.MaximumSize = custom ? new Size(maxWidth, 0) : Size.Empty;
+        }
+        finally { popup.ResumeLayout(true); }
+        Shape(popup);
+    }
+
+    private static void UpdateMenuSpacing(ToolStripDropDownMenu popup, int dpi, bool custom)
+    {
+        // ToolStripDropDownMenu resets its Padding while measuring native menu items.
+        var gaps = popup.Items.OfType<MenuGap>().ToArray();
+        if (custom && gaps.Length == 0)
+        {
+            gaps = new[] { new MenuGap(), new MenuGap() };
+            popup.Items.Insert(0, gaps[0]);
+            popup.Items.Add(gaps[1]);
+        }
+        foreach (var gap in gaps)
+        {
+            gap.Size = new Size(1, Pixels(7, dpi));
+            gap.Available = custom;
+        }
     }
 
     private static void Shape(ToolStripDropDownMenu popup)
     {
         if (popup.Width < 3 || popup.Height < 3) return;
         var old = popup.Region;
-        if (SystemInformation.HighContrast) popup.Region = null;
+        if (!(popup.Renderer is WidgetMenuRenderer)) popup.Region = null;
         else
         {
-            using (var path = Rounded(new RectangleF(0, 0, popup.Width, popup.Height), 11 * popup.DeviceDpi / 96f))
+            using (var path = Rounded(new RectangleF(0, 0, popup.Width, popup.Height), MenuRadius * popup.DeviceDpi / 96f))
                 popup.Region = new Region(path);
         }
         if (old != null) old.Dispose();
@@ -72,14 +118,17 @@ sealed class WidgetMenuRenderer : ToolStripProfessionalRenderer
 
     protected override void OnRenderToolStripBackground(ToolStripRenderEventArgs e)
     {
-        using (var brush = new SolidBrush(Background)) e.Graphics.FillRectangle(brush, e.AffectedBounds);
+        var bounds = e.ToolStrip.ClientRectangle;
+        if (bounds.Width < 1 || bounds.Height < 1) return;
+        using (var brush = new LinearGradientBrush(bounds, Blend(Surface, Accent, 0.054f), Blend(Surface, Background, 0.44f), 90f))
+            e.Graphics.FillRectangle(brush, e.AffectedBounds);
     }
 
     protected override void OnRenderToolStripBorder(ToolStripRenderEventArgs e)
     {
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-        using (var pen = new Pen(Border))
-        using (var path = Rounded(new RectangleF(0.5f, 0.5f, e.ToolStrip.Width - 1, e.ToolStrip.Height - 1), 11 * e.Graphics.DpiX / 96f))
+        using (var pen = new Pen(Blend(Border, Accent, 0.23f)))
+        using (var path = Rounded(new RectangleF(0.5f, 0.5f, e.ToolStrip.Width - 1, e.ToolStrip.Height - 1), MenuRadius * e.ToolStrip.DeviceDpi / 96f))
             e.Graphics.DrawPath(pen, path);
     }
 
@@ -90,14 +139,19 @@ sealed class WidgetMenuRenderer : ToolStripProfessionalRenderer
     {
         var item = (ToolStripMenuItem)e.Item;
         var graphics = e.Graphics;
-        float scale = graphics.DpiX / 96f;
+        float scale = ItemDpi(item) / 96f;
         int width = VisibleWidth(item);
         graphics.SmoothingMode = SmoothingMode.AntiAlias;
         if (item.Selected && item.Enabled)
         {
-            using (var brush = new SolidBrush(Selection))
-            using (var path = Rounded(new RectangleF(5 * scale, 1, width - 10 * scale, item.Height - 2), 7 * scale))
+            using (var brush = new SolidBrush(Blend(Selection, Accent, 0.08f)))
+            using (var outline = new Pen(Blend(Selection, Accent, 0.27f)))
+            using (var path = Rounded(new RectangleF(RowInset * scale + 0.5f, 1.5f,
+                Math.Max(1, width - 2 * RowInset * scale - 1), Math.Max(1, item.Height - 3)), 11 * scale))
+            {
                 graphics.FillPath(brush, path);
+                graphics.DrawPath(outline, path);
+            }
         }
 
         var icon = item.Tag as MenuIcon?;
@@ -105,9 +159,9 @@ sealed class WidgetMenuRenderer : ToolStripProfessionalRenderer
         if (icon.HasValue || kind.HasValue)
         {
             var state = graphics.Save();
-            graphics.TranslateTransform(12 * scale, (item.Height - 16 * scale) / 2);
+            graphics.TranslateTransform(19 * scale, (item.Height - 16 * scale) / 2);
             graphics.ScaleTransform(scale, scale);
-            var ink = icon == MenuIcon.Exit ? Danger : item.Selected ? Accent : Muted;
+            var ink = !item.Enabled ? Blend(Surface, Muted, 0.64f) : item.Selected ? Accent : Muted;
             using (var pen = new Pen(ink, 1.35f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
             {
                 if (kind.HasValue) TaskbarWidget.DrawGlyph(graphics, pen, kind.Value, 8, 0);
@@ -116,21 +170,29 @@ sealed class WidgetMenuRenderer : ToolStripProfessionalRenderer
             graphics.Restore(state);
         }
 
-        if (HasToggle(item)) DrawToggle(graphics, item.Checked, item.Enabled, width, item.Height, scale);
+        if (HasToggle(item)) DrawToggle(graphics, item.Checked, item.Enabled, width - Pixels(10, ItemDpi(item)), item.Height, scale);
     }
 
     protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
     {
-        e.TextColor = !e.Item.Enabled ? Color.FromArgb(115, 135, 152) :
-            Equals(e.Item.Tag, MenuIcon.Exit) ? Danger : Text;
-        int dpi = (int)e.Graphics.DpiX;
-        int start = 45 * dpi / 96;
-        int end = (HasToggle(e.Item) ? 47 : 22) * dpi / 96;
+        e.TextColor = e.Item.Enabled ? Text : Blend(Surface, Muted, 0.68f);
+        int dpi = ItemDpi(e.Item);
+        int start = Pixels(TextStart, dpi);
+        var item = e.Item as ToolStripMenuItem;
+        int end = Pixels(HasToggle(e.Item) || (item != null && item.HasDropDownItems) ? ControlSpace : EndSpace, dpi);
         e.TextRectangle = new Rectangle(start, 0, Math.Max(1, VisibleWidth(e.Item) - start - end), e.Item.Height);
         e.TextFormat = (e.TextFormat & ~TextFormatFlags.Bottom) | TextFormatFlags.VerticalCenter |
                        TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine;
         base.OnRenderItemText(e);
     }
+
+    private static int ItemDpi(ToolStripItem item)
+    {
+        var parent = item.GetCurrentParent() ?? item.Owner;
+        return parent == null ? 96 : parent.DeviceDpi;
+    }
+
+    private static int Pixels(int value, int dpi) { return (value * dpi + 48) / 96; }
 
     private static int VisibleWidth(ToolStripItem item)
     {
@@ -146,28 +208,52 @@ sealed class WidgetMenuRenderer : ToolStripProfessionalRenderer
 
     protected override void OnRenderArrow(ToolStripArrowRenderEventArgs e)
     {
-        e.ArrowColor = e.Item.Selected ? Accent : Muted;
-        base.OnRenderArrow(e);
+        if (!(e.Item is ToolStripMenuItem)) { base.OnRenderArrow(e); return; }
+        float scale = ItemDpi(e.Item) / 96f;
+        var x = VisibleWidth(e.Item) - 27 * scale;
+        var y = e.Item.Height / 2f;
+        e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        using (var pen = new Pen(e.Item.Selected ? Accent : Muted, 1.45f * scale)
+        { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
+        {
+            float direction = e.Direction == ArrowDirection.Left ? -1 : 1;
+            e.Graphics.DrawLines(pen, new[] { new PointF(x - direction * 2 * scale, y - 3.6f * scale),
+                new PointF(x + direction * 2 * scale, y), new PointF(x - direction * 2 * scale, y + 3.6f * scale) });
+        }
     }
 
     protected override void OnRenderSeparator(ToolStripSeparatorRenderEventArgs e)
     {
-        using (var pen = new Pen(Border))
-            e.Graphics.DrawLine(pen, 14, e.Item.Height / 2, VisibleWidth(e.Item) - 14, e.Item.Height / 2);
+        int inset = Pixels(17, ItemDpi(e.Item));
+        int end = VisibleWidth(e.Item) - inset;
+        if (end <= inset) return;
+        using (var pen = new Pen(Blend(Surface, Border, 0.8f)))
+            e.Graphics.DrawLine(pen, inset, e.Item.Height / 2, end, e.Item.Height / 2);
     }
 
     internal static void DrawToggle(Graphics graphics, bool enabled, bool available, int width, int height, float scale)
     {
+        DrawToggle(graphics, enabled ? 1f : 0f, available, width, height, scale);
+    }
+
+    internal static void DrawToggle(Graphics graphics, float amount, bool available, int width, int height, float scale)
+    {
         float right = width - 14 * scale;
         float top = (height - 13 * scale) / 2;
         var bounds = new RectangleF(right - 24 * scale, top, 24 * scale, 13 * scale);
-        using (var track = new SolidBrush(enabled && available ? Accent : Border))
+        using (var track = new SolidBrush(available ? Blend(Border, Accent, amount) : Border))
         using (var shape = Rounded(bounds, 6.5f * scale))
-        using (var knob = new SolidBrush(enabled && available ? Background : Muted))
+        using (var knob = new SolidBrush(available ? Blend(Muted, Background, amount) : Muted))
         {
             graphics.FillPath(track, shape);
-            graphics.FillEllipse(knob, bounds.Left + (enabled ? 13 : 3) * scale, top + 2.5f * scale, 8 * scale, 8 * scale);
+            graphics.FillEllipse(knob, bounds.Left + (3 + 10 * amount) * scale, top + 2.5f * scale, 8 * scale, 8 * scale);
         }
+    }
+
+    internal static Color Blend(Color from, Color to, float amount)
+    {
+        return Color.FromArgb((int)Math.Round(from.R + (to.R - from.R) * amount),
+            (int)Math.Round(from.G + (to.G - from.G) * amount), (int)Math.Round(from.B + (to.B - from.B) * amount));
     }
 
     internal static void DrawIcon(Graphics g, Pen p, MenuIcon icon)
@@ -234,8 +320,21 @@ sealed class WidgetMenuRenderer : ToolStripProfessionalRenderer
                 g.DrawEllipse(p, 5, 2.5f, 3, 3);
                 g.DrawEllipse(p, 8.5f, 10.5f, 3, 3);
                 break;
-            case MenuIcon.Filter:
-                g.DrawLines(p, new[] { new PointF(3.5f, 6), new PointF(8, 10.5f), new PointF(12.5f, 6) });
+            case MenuIcon.Diagnostics:
+                g.DrawRectangle(p, 2, 2, 12, 12);
+                g.DrawLines(p, new[] { new PointF(4, 8), new PointF(6, 8), new PointF(7.5f, 5),
+                    new PointF(9.5f, 11), new PointF(11, 8), new PointF(12, 8) });
+                break;
+            case MenuIcon.Help:
+                g.DrawEllipse(p, 1.5f, 1.5f, 13, 13);
+                g.DrawArc(p, 6, 4.4f, 4, 4, 175, 252);
+                g.DrawLine(p, 8, 8.3f, 8, 9.3f);
+                g.DrawLine(p, 8, 11.4f, 8.05f, 11.4f);
+                break;
+            case MenuIcon.More:
+                g.DrawLine(p, 4, 8, 4.1f, 8);
+                g.DrawLine(p, 8, 8, 8.1f, 8);
+                g.DrawLine(p, 12, 8, 12.1f, 8);
                 break;
         }
     }

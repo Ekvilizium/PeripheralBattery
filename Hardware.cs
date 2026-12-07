@@ -50,6 +50,24 @@ sealed class Reading
         get { return Level.HasValue ? (Approximate ? "≈" : "") + Level.Value + "%" : "—"; }
     }
 
+    public string ConnectionLabel
+    {
+        get
+        {
+            if (string.IsNullOrWhiteSpace(Connection)) return "Подключение не определено";
+            if (Connection.StartsWith("Bluetooth", StringComparison.OrdinalIgnoreCase)) return "Bluetooth";
+            switch (Connection)
+            {
+                case "USB · 2,4 ГГц":
+                case "USB · приёмник": return "USB‑приёмник";
+                case "USB · кабель": return "USB‑кабель";
+                case "USB · аудио":
+                case "USB · HID": return "USB";
+                default: return Connection;
+            }
+        }
+    }
+
     public Reading WithSample(int level, DateTimeOffset sampledAt, bool isStale, bool? approximate = null)
     {
         return new Reading(Name, Connection, level, Status, Kind, Id, ProductCode, sampledAt, isStale, Charging, UsbPowered,
@@ -563,13 +581,21 @@ static partial class Native
                 var productCode = UsbProductCode(path);
                 var mouse = productCode == X3ReceiverProduct;
                 var headset = productCode == "03F0:06BE" || productCode == "03F0:02CC";
+                var g321 = productCode == G321Product;
                 if (receiverIds != null && ((!mouse && !headset) || !receiverIds.Contains(id))) continue;
                 Reading currentVendor;
-                if (!result.TryGetValue(id, out currentVendor) || !currentVendor.Level.HasValue)
+                result.TryGetValue(id, out currentVendor);
+                if (g321 || currentVendor == null || !currentVendor.Level.HasValue)
                 {
                     var vendor = ReadKnownReceiver(path, id, productCode);
+                    if (g321 && vendor != null && vendor.Level.HasValue)
+                    {
+                        result[id] = currentVendor == null ? vendor : CombineUsbReadings(vendor, currentVendor);
+                        handled.Add(id);
+                        continue;
+                    }
                     if (vendor != null && (currentVendor == null || vendor.Level.HasValue || vendor.Charging == true ||
-                        currentVendor.Connection == "USB · аудио"))
+                        currentVendor.Connection == "USB · аудио" || (g321 && !currentVendor.Level.HasValue)))
                         result[id] = vendor;
                 }
                 if (productCode == WiredX3Product && path.IndexOf("&mi_02", StringComparison.OrdinalIgnoreCase) >= 0)

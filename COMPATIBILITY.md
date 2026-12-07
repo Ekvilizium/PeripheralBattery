@@ -26,7 +26,9 @@
 | 8BitDo Ultimate 2 Wireless, Pro 2/3, SN30 Pro и SF30 Pro | Поддерживаемые режимы USB. Для Ultimate 2 также `2DC8:310B` и `2DC8:6012` | Заряд из отчёта контроллера при наличии данных |
 | Pulsar, VXE/ATK, VGN, Scyrox, Cougar, Hitscan, G-Wolves, Redragon, LAMZU, Zaopin, Corsair, HyperX | Выбранные версии CompX и HyperX Pulsefire Haste 2 `03F0:0D97` / `03F0:0F98` | Заряд на поддерживаемых USB‑ID и интерфейсах. Ревизия определяется по идентификатору |
 
-Номера Barracuda X в таблице относятся к версии 2022. Чтобы найти идентификатор приёмника, подключите его и выберите **Настройки → Скопировать список USB-устройств**. Этот список содержит названия и VID:PID, которые видит Windows, включая устройства без показаний заряда.
+Номера Barracuda X в таблице относятся к версии 2022. Чтобы найти идентификатор приёмника, откройте **Проверить подключение → USB-устройства → Показать отчёт**. В отчёте перечислены названия и VID:PID, которые видит Windows, включая устройства без показаний заряда.
+
+Когда Windows обнаруживает USB‑приёмник Logitech G321, рядом с ним появляется кнопка **Проверить**. Она показывает, отвечает ли приёмник на запрос заряда.
 
 Сведения о приёмниках и протоколах сверены с каталогами и первичными описаниями USB‑обмена. [Solaar](https://github.com/pwr-Solaar/Solaar/blob/master/lib/logitech_receiver/base_usb.py), [Logitech HID++](https://github.com/Logitech/cpg-docs), [HaloBattery](https://github.com/HeyOkay/HaloBattery/blob/main/docs/protocols.md), [Endgame Gear](https://github.com/johanneszab/vole/blob/main/re/PROTOCOL.md), [Logitech G435](https://github.com/portyporty/g435-battery-percentage), [JBL Quantum](https://github.com/ferloom/Wireless-Device-Battery-Monitor/pull/443).
 

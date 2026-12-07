@@ -18,6 +18,7 @@ sealed class TaskbarWidget : Form
     private readonly Timer hoverTimer = new Timer { Interval = 450 };
     private readonly DeviceTooltip tooltip = new DeviceTooltip();
     private Reading[] readings = new Reading[0];
+    private Reading[] shownReadings = new Reading[0];
     private bool checking;
     private string lastContent;
     private Rectangle lastBounds;
@@ -30,6 +31,9 @@ sealed class TaskbarWidget : Form
     {
         this.openDetails = openDetails;
         Text = "Заряд устройств · панель задач";
+        AccessibleName = "Заряд устройств";
+        AccessibleRole = AccessibleRole.PushButton;
+        AccessibleDefaultActionDescription = "Открыть список устройств";
         FormBorderStyle = FormBorderStyle.None;
         ShowInTaskbar = false;
         StartPosition = FormStartPosition.Manual;
@@ -41,6 +45,11 @@ sealed class TaskbarWidget : Form
     }
 
     protected override bool ShowWithoutActivation { get { return true; } }
+
+    protected override AccessibleObject CreateAccessibilityInstance()
+    {
+        return new WidgetAccessibleObject(this);
+    }
 
     protected override CreateParams CreateParams
     {
@@ -101,23 +110,43 @@ sealed class TaskbarWidget : Form
     {
         hoverTimer.Stop();
         if (!Visible || hoverCell < 0 || hoverCell >= shownCells ||
-            (ContextMenuStrip != null && ContextMenuStrip.Visible)) return;
-        string text;
-        if (hoverCell < shownDevices && hoverCell < readings.Length)
+            (ContextMenuStrip != null && ContextMenuStrip.Visible))
         {
-            var reading = readings[hoverCell];
-            var charge = reading.Level.HasValue ? reading.PercentText : reading.Status;
-            if (reading.Charging == true) charge += " · Заряжается";
-            else if (reading.UsbPowered && reading.Level.HasValue) charge += " · Питание от USB";
-            if (reading.SampledAt.HasValue)
-                charge += "\n" + (reading.IsStale ? "Последний замер " : "Замер ") + reading.SampleTime;
-            text = reading.Name + "\n" + reading.Connection + "\n" + charge;
+            tooltip.Hide();
+            return;
         }
-        else text = readings.Length == 0 ? "Заряд устройств" : "Открыть полный список устройств";
         int length = lastVertical ? lastBounds.Height : lastBounds.Width;
         int origin = lastVertical ? lastBounds.Top : lastBounds.Left;
         var center = origin + (int)((hoverCell + 0.5) * length / shownCells);
+        var text = CellDescription(shownReadings, shownDevices, hoverCell);
         tooltip.ShowText(text, lastBounds, center, lastScale, lastVertical);
+    }
+
+    internal static string CellDescription(Reading[] snapshot, int shown, int cell)
+    {
+        if (cell < shown)
+        {
+            var reading = snapshot[cell];
+            var lines = new List<string> { reading.Name, reading.ConnectionLabel, ChargeDescription(reading) };
+            if (!reading.IsStale && reading.SampledAt.HasValue) lines.Add("Обновлено " + reading.SampleTime);
+            return string.Join(Environment.NewLine, lines);
+        }
+        int hidden = snapshot.Length - shown;
+        if (hidden <= 0) return "Открыть список устройств";
+        var preview = snapshot.Skip(shown).Take(5)
+            .Select(reading => reading.Name + " · " + ChargeDescription(reading));
+        return string.Join(Environment.NewLine, new[] { "Устройств вне виджета: " + hidden }.Concat(preview)
+            .Concat(new[] { "Открыть полный список" }));
+    }
+
+    private static string ChargeDescription(Reading reading)
+    {
+        var power = reading.Charging == true ? "Заряжается" : reading.UsbPowered ? "Питание по кабелю" : null;
+        var charge = reading.Level.HasValue ? reading.PercentText : power ?? "Заряд недоступен";
+        if (power != null && reading.Level.HasValue) charge += " · " + power;
+        if (reading.IsStale)
+            charge += " · Последний замер" + (reading.SampledAt.HasValue ? " " + reading.SampleTime : "");
+        return charge;
     }
 
     private async void UpdatePlacement()
@@ -139,48 +168,63 @@ sealed class TaskbarWidget : Form
         int maxLength = placement.End - placement.Start;
         int availableCells = (int)Math.Floor(maxLength / (31 * scale));
         if (availableCells < 1) return false;
-        int displayed = readings.Length <= availableCells ? readings.Length : availableCells - 1;
-        int remaining = readings.Length - displayed;
+        var snapshot = readings;
+        int displayed = snapshot.Length <= availableCells ? snapshot.Length : availableCells - 1;
+        int remaining = snapshot.Length - displayed;
         int cells = Math.Max(displayed + (remaining > 0 ? 1 : 0), 1);
         int length = Math.Min((int)Math.Ceiling(cells * 43 * scale), maxLength);
         var bounds = placement.Vertical
             ? new Rectangle(placement.Bar.Left, placement.End - length, placement.Bar.Width, length)
             : new Rectangle(placement.End - length, placement.Bar.Top, length, placement.Bar.Height);
-        var ink = ForegroundColor();
-        var content = ink.ToArgb() + "/" + remaining + "/" + string.Join("/", readings.Take(displayed)
+        bool highContrast = SystemInformation.HighContrast;
+        var ink = ForegroundColor(highContrast);
+        var background = highContrast ? SystemColors.Window : Color.FromArgb(1, ink);
+        var content = ink.ToArgb() + "/" + background.ToArgb() + "/" + remaining + "/" + string.Join("/", snapshot.Take(displayed)
             .Select(item => (int)item.Kind + ":" + item.PercentText + ":" + item.IsStale + ":" + item.Charging + ":" + item.UsbPowered));
-        if (!Visible || content != lastContent || bounds != lastBounds || scale != lastScale || placement.Vertical != lastVertical)
+        bool layoutChanged = bounds != lastBounds || scale != lastScale || placement.Vertical != lastVertical || cells != shownCells;
+        if (!Visible || content != lastContent || layoutChanged)
         {
-            using (var bitmap = Render(bounds.Size, scale, ink, cells, displayed, remaining, placement.Vertical))
+            using (var bitmap = Render(bounds.Size, scale, ink, background, cells, displayed, remaining, placement.Vertical, highContrast, snapshot))
                 if (!Present(bitmap, bounds.Location)) return false;
+            if (layoutChanged) DismissTooltip();
             lastContent = content;
             lastBounds = bounds;
             lastScale = scale;
             lastVertical = placement.Vertical;
             shownDevices = displayed;
             shownCells = cells;
-            if (!Visible) Show();
         }
+        if (!ReferenceEquals(shownReadings, snapshot))
+        {
+            shownReadings = snapshot;
+            if (tooltip.Visible) ShowDeviceTooltip();
+        }
+        if (!Visible) Show();
         // Explorer can raise its taskbar over the widget without moving or repainting it.
         if (!SitsAbove(Handle, placement.Taskbar))
             SetWindowPos(Handle, new IntPtr(-1), 0, 0, 0, 0, 0x0013); // TOPMOST, NOACTIVATE, NOMOVE, NOSIZE
         return true;
     }
 
-    private Bitmap Render(Size size, float scale, Color ink, int cells, int displayed, int remaining, bool vertical)
+    private static Bitmap Render(Size size, float scale, Color ink, Color background, int cells, int displayed, int remaining,
+        bool vertical, bool highContrast, Reading[] snapshot)
     {
         var bitmap = new Bitmap(size.Width, size.Height, PixelFormat.Format32bppPArgb);
         using (var graphics = Graphics.FromImage(bitmap))
         using (var pen = new Pen(ink, 1.4f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
         using (var brush = new SolidBrush(ink))
+        using (var powerBrush = new SolidBrush(PowerColor(ink, highContrast)))
         using (var mutedPen = (Pen)pen.Clone())
-        using (var mutedBrush = new SolidBrush(Color.FromArgb(150, ink)))
+        using (var mutedBrush = new SolidBrush(Color.FromArgb(highContrast ? 255 : 184, ink)))
         using (var font = new Font("Segoe UI", 12, FontStyle.Regular, GraphicsUnit.Pixel))
         using (var compactFont = new Font("Segoe UI", 10, FontStyle.Regular, GraphicsUnit.Pixel))
-        using (var format = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap })
+        using (var format = StringFormat.GenericTypographic)
         {
+            format.Alignment = StringAlignment.Center;
+            format.LineAlignment = StringAlignment.Center;
+            format.FormatFlags |= StringFormatFlags.NoWrap;
             mutedPen.Color = mutedBrush.Color;
-            graphics.Clear(Color.FromArgb(1, ink)); // Keep the whole indicator clickable without a visible background.
+            graphics.Clear(background); // An alpha of one keeps the transparent indicator clickable.
             graphics.SmoothingMode = SmoothingMode.AntiAlias;
             graphics.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
             float cellHeight = vertical ? (float)size.Height / cells : size.Height;
@@ -202,29 +246,47 @@ sealed class TaskbarWidget : Form
                     else
                         for (int dot = -1; dot <= 1; dot++)
                             graphics.FillEllipse(brush, left + column / 2 + dot * 4 - 1, top + 7, 2, 2);
-                    graphics.DrawString(remaining == 0 ? "—" : "+" + remaining, font, brush,
-                        new RectangleF(left, top + 17, column, 14), format);
+                    DrawValue(graphics, remaining == 0 ? "—" : "+" + remaining, font, compactFont, brush, format, left, top, column);
                     continue;
                 }
-                var reading = readings[index];
-                DrawGlyph(graphics, reading.IsStale ? mutedPen : pen, reading.Kind, left + column / 2, top);
-                var value = reading.PercentText;
-                float textOffset = 0;
-                if (reading.Charging == true || reading.UsbPowered)
+                var reading = snapshot[index];
+                bool showPower = reading.Charging == true || reading.UsbPowered;
+                var iconPen = reading.IsStale ? mutedPen : pen;
+                float center = left + column / 2 - (showPower || reading.IsStale ? 4 : 0);
+                DrawGlyph(graphics, iconPen, reading.Kind, center, top);
+                if (showPower)
+                    DrawPowerGlyph(graphics, powerBrush, center + 8, top + 3, 0.82f, reading.Charging == true);
+                if (reading.IsStale)
                 {
-                    if (column >= 42)
-                    {
-                        DrawPowerGlyph(graphics, brush, left + 3, top + 18, 1, reading.Charging == true);
-                        textOffset = 9;
-                    }
-                    else DrawPowerGlyph(graphics, brush, left + column / 2 + 8, top + 2, 0.85f, reading.Charging == true);
+                    if (showPower) graphics.DrawLine(iconPen, center + 8, top + 14.5f, center + 13.5f, top + 14.5f);
+                    else DrawStaleGlyph(graphics, iconPen, center + 9.2f, top + 4.7f);
                 }
-                var valueFont = reading.Approximate && column - textOffset < 39 ? compactFont : font;
-                graphics.DrawString(value, valueFont, reading.IsStale ? mutedBrush : brush,
-                    new RectangleF(left + textOffset, top + 17, column - textOffset, 14), format);
+                DrawValue(graphics, reading.PercentText, font, compactFont, reading.IsStale ? mutedBrush : brush,
+                    format, left, top, column);
             }
         }
         return bitmap;
+    }
+
+    private static Color PowerColor(Color ink, bool highContrast)
+    {
+        if (highContrast) return ink;
+        return ink.GetBrightness() > 0.5f ? WidgetMenuRenderer.Accent : Color.FromArgb(96, 65, 149);
+    }
+
+    private static void DrawValue(Graphics graphics, string value, Font font, Font compactFont, Brush brush,
+        StringFormat format, float left, float top, float width)
+    {
+        var bounds = new RectangleF(left + 1, top + 17, width - 2, 14);
+        var measured = graphics.MeasureString(value, font, PointF.Empty, format);
+        graphics.DrawString(value, measured.Width <= bounds.Width ? font : compactFont, brush, bounds, format);
+    }
+
+    private static void DrawStaleGlyph(Graphics graphics, Pen pen, float left, float top)
+    {
+        graphics.DrawEllipse(pen, left, top, 6.5f, 6.5f);
+        graphics.DrawLines(pen, new[] { new PointF(left + 3.25f, top + 1.7f), new PointF(left + 3.25f, top + 3.35f),
+            new PointF(left + 4.6f, top + 3.35f) });
     }
 
     internal static void DrawGlyph(Graphics graphics, Pen pen, DeviceKind kind, float center, float top)
@@ -306,9 +368,9 @@ sealed class TaskbarWidget : Form
         graphics.Restore(state);
     }
 
-    private static Color ForegroundColor()
+    private static Color ForegroundColor(bool highContrast)
     {
-        if (SystemInformation.HighContrast) return SystemColors.WindowText;
+        if (highContrast) return SystemColors.WindowText;
         const string personalize = @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
         var light = Registry.GetValue(personalize, "SystemUsesLightTheme", 0);
         return Equals(light, 1) ? Color.FromArgb(27, 27, 27) : Color.White;
@@ -389,8 +451,7 @@ sealed class TaskbarWidget : Form
         }
         else
         {
-            // Keep the modern taskbar's fast path when it has no classic HWND task list.
-            if (vertical || !TryAutomationButtons(taskbar, bar, false, occupied)) return null;
+            if (vertical || !TryModernButtons(taskbar, bar, end, occupied)) return null;
             var buttons = occupied.Where(button => button.Left < end).ToList();
             if (buttons.Count == 0) return null;
             start = buttons.Max(button => button.Right) + margin;
@@ -448,6 +509,20 @@ sealed class TaskbarWidget : Form
         }
         occupied.AddRange(taskButtons);
         return true;
+    }
+
+    private static bool TryModernButtons(IntPtr taskbar, Rectangle bar, int beforeTray, List<Rectangle> occupied)
+    {
+        // On current Windows 11 builds the shell's UI Automation tree starts at
+        // the XAML input site instead of exposing descendants on Shell_TrayWnd.
+        // See Microsoft PowerToys' tasklist_positions.cpp.
+        var bridge = FindWindowEx(taskbar, IntPtr.Zero, "Windows.UI.Composition.DesktopWindowContentBridge", null);
+        var input = bridge == IntPtr.Zero ? IntPtr.Zero :
+            FindWindowEx(bridge, IntPtr.Zero, "Windows.UI.Input.InputSite.WindowClass", null);
+        if (input != IntPtr.Zero && TryAutomationButtons(input, bar, false, occupied) &&
+            occupied.Any(button => button.Left < beforeTray)) return true;
+        occupied.Clear();
+        return TryAutomationButtons(taskbar, bar, false, occupied);
     }
 
     private static bool TryAutomationButtons(IntPtr window, Rectangle bounds, bool classic, List<Rectangle> occupied)
@@ -595,12 +670,35 @@ sealed class TaskbarWidget : Form
         if (!Visible) DismissTooltip();
     }
 
+    private sealed class WidgetAccessibleObject : ControlAccessibleObject
+    {
+        private readonly TaskbarWidget widget;
+
+        public WidgetAccessibleObject(TaskbarWidget widget) : base(widget) { this.widget = widget; }
+
+        public override string Description
+        {
+            get
+            {
+                var snapshot = widget.shownReadings;
+                return snapshot.Length == 0 ? "Открыть список устройств" :
+                    string.Join(Environment.NewLine, snapshot.Select(reading => reading.Name + " · " + ChargeDescription(reading)));
+            }
+        }
+
+        public override void DoDefaultAction()
+        {
+            if (!widget.IsHandleCreated || widget.IsDisposed) return;
+            try { widget.BeginInvoke(widget.openDetails); }
+            catch (InvalidOperationException) { }
+        }
+    }
+
     private sealed class DeviceTooltip : Form
     {
         private readonly Label message = new Label
         {
-            AutoSize = false, Font = SystemFonts.MessageBoxFont,
-            ForeColor = SystemColors.InfoText, BackColor = SystemColors.Info
+            AutoSize = false, Font = SystemFonts.MessageBoxFont, UseMnemonic = false
         };
 
         public DeviceTooltip()
@@ -609,7 +707,6 @@ sealed class TaskbarWidget : Form
             ShowInTaskbar = false;
             StartPosition = FormStartPosition.Manual;
             TopMost = true;
-            BackColor = SystemColors.ControlDark;
             AccessibleRole = AccessibleRole.ToolTip;
             Controls.Add(message);
         }
@@ -630,11 +727,16 @@ sealed class TaskbarWidget : Form
         {
             Text = text;
             message.Text = text;
-            int padding = (int)Math.Ceiling(7 * scale);
-            message.Padding = new Padding(padding);
+            bool contrast = SystemInformation.HighContrast;
+            BackColor = contrast ? SystemColors.InfoText : WidgetMenuRenderer.Border;
+            message.ForeColor = contrast ? SystemColors.InfoText : WidgetMenuRenderer.Text;
+            message.BackColor = contrast ? SystemColors.Info : WidgetMenuRenderer.Surface;
+            int padding = (int)Math.Ceiling(8 * scale);
+            int edge = Math.Max(1, (int)Math.Round(scale));
+            message.Padding = new Padding(padding + edge, padding, padding + edge, padding);
             message.Size = message.GetPreferredSize(new Size((int)(320 * scale), 0));
-            message.Location = new Point(1, 1);
-            ClientSize = new Size(message.Width + 2, message.Height + 2);
+            message.Location = new Point(edge, edge);
+            ClientSize = new Size(message.Width + 2 * edge, message.Height + 2 * edge);
             var screen = Screen.FromRectangle(taskbar).Bounds;
             int x = vertical
                 ? taskbar.Right + Width + padding <= screen.Right ? taskbar.Right + padding : taskbar.Left - Width - padding

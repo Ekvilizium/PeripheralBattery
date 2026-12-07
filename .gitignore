@@ -1,0 +1,11 @@
+/PeripheralBattery.exe
+/PeripheralBattery-Windows*.zip
+/PeripheralBattery-Windows*.sha256
+/PeripheralBattery.next.exe
+/dist/
+/.package-*/
+/ThirdParty/BatteryTray/BatteryTray.exe
+/ThirdParty/HeadsetControl/headsetcontrol-windows-x86_64.exe
+/.vs/
+/obj/
+/bin/

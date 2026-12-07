@@ -23,5 +23,8 @@ $references = @(
 
 $sources = Get-ChildItem -LiteralPath $PSScriptRoot -Filter '*.cs' | ForEach-Object FullName
 $manifest = Join-Path $PSScriptRoot 'app.manifest'
-& $compiler /nologo /target:winexe /platform:anycpu /optimize+ /codepage:65001 "/win32manifest:$manifest" "/out:$OutputPath" $references $sources
+$resources = @("/win32manifest:$manifest")
+$icon = Join-Path $PSScriptRoot 'assets\PeripheralBattery.ico'
+if (Test-Path -LiteralPath $icon -PathType Leaf) { $resources += "/win32icon:$icon" }
+& $compiler /nologo /target:winexe /platform:anycpu /optimize+ /codepage:65001 $resources "/out:$OutputPath" $references $sources
 if ($LASTEXITCODE -ne 0) { throw 'Build failed.' }

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -7,7 +7,13 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Security;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Forms;
+
+[assembly: System.Reflection.AssemblyVersion("1.4.3.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.4.3.0")]
+[assembly: System.Reflection.AssemblyTitle("PeripheralBattery")]
+[assembly: System.Reflection.AssemblyDescription("Battery status for connected devices on the Windows taskbar")]
 
 static class Program
 {
@@ -67,8 +73,6 @@ static class Program
 sealed class BatteryWindow : Form
 {
     private static Color Background { get { return SystemInformation.HighContrast ? SystemColors.Window : WidgetMenuRenderer.Background; } }
-    private static Color Surface { get { return SystemInformation.HighContrast ? SystemColors.Window : WidgetMenuRenderer.Surface; } }
-    private static Color Line { get { return SystemInformation.HighContrast ? SystemColors.ControlDark : WidgetMenuRenderer.Border; } }
     private static Color Primary { get { return SystemInformation.HighContrast ? SystemColors.WindowText : WidgetMenuRenderer.Text; } }
     private static Color Secondary { get { return SystemInformation.HighContrast ? SystemColors.WindowText : WidgetMenuRenderer.Muted; } }
     private static Color Accent { get { return SystemInformation.HighContrast ? SystemColors.Highlight : WidgetMenuRenderer.Accent; } }
@@ -76,8 +80,10 @@ sealed class BatteryWindow : Form
     private readonly Label summary;
     private readonly Label status;
     private readonly TableLayoutPanel columnHeader;
+    private readonly TableLayoutPanel layout, frame;
+    private readonly DashboardCard searchField;
     private readonly TextBox search;
-    private readonly ContextMenuStrip filterMenu;
+    private readonly DashboardButton searchButton, clearSearch;
     private readonly ToolTip tips = new ToolTip { AutoPopDelay = 10000 };
     private readonly Button refresh;
     private readonly TaskbarWidget widget;
@@ -93,15 +99,17 @@ sealed class BatteryWindow : Form
     private readonly System.Windows.Forms.Timer timer;
     private readonly Icon batteryIcon;
     private readonly Font heading = new Font("Segoe UI Semibold", 23);
-    private readonly Font deviceFont = new Font("Segoe UI Semibold", 11);
-    private readonly Font percentageFont = new Font("Segoe UI Semibold", 16);
+    private readonly Font deviceFont = new Font("Segoe UI Semibold", 11.5f);
+    private readonly Font percentageFont = new Font("Segoe UI Semibold", 20);
     private readonly Font regular = new Font("Segoe UI", 10);
     private readonly Font small = new Font("Segoe UI", 9);
-    private string emptyMessage = "Подключите устройство по Bluetooth, через USB-приёмник или кабель.";
-    private int selectedFilter;
-    private bool scanning, probing, refreshPending, exiting, initialSizeAdjusted;
-    private const int InitialClientHeight = 580;
-    private const int DeviceRowHeight = 66;
+    private const string NoDevicesMessage = "Включите беспроводное устройство и подключите его по Bluetooth или через USB‑приёмник.";
+    private string emptyMessage = NoDevicesMessage;
+    private bool scanning, probing, refreshPending, exiting, initialSizeAdjusted, firstScanCompleted, devicesAvailable, searchOpen;
+    private Task refreshWork, probeWork;
+    private const int InitialClientHeight = 510;
+    private const int DeviceRowHeight = 78;
+    private const int DeviceRowGap = 8;
 
     public BatteryWindow()
     {
@@ -113,29 +121,30 @@ sealed class BatteryWindow : Form
         BackColor = Background;
         ForeColor = Primary;
         Font = regular;
-        ClientSize = new Size(746, InitialClientHeight);
-        MinimumSize = new Size(634, 360);
+        ClientSize = new Size(806, InitialClientHeight);
+        MinimumSize = new Size(680, 360);
         KeyPreview = true;
 
-        var layout = new TableLayoutPanel
+        layout = new TableLayoutPanel
         {
-            Dock = DockStyle.Fill, Padding = new Padding(24, 14, 24, 8), ColumnCount = 1, RowCount = 4
+            Dock = DockStyle.Fill, Padding = new Padding(25, 14, 25, 14), ColumnCount = 1, RowCount = 4
         };
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 80));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 52));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 84));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 0));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 49));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
         Controls.Add(layout);
 
-        var header = new TableLayoutPanel { Dock = DockStyle.Fill, Margin = new Padding(0, 0, 0, 12), ColumnCount = 4, RowCount = 2 };
-        header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 55));
+        var header = new TableLayoutPanel { Dock = DockStyle.Fill, Margin = new Padding(0, 0, 0, 8), ColumnCount = 5, RowCount = 2 };
+        header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 62));
         header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 125));
-        header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 114));
+        header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 46));
+        header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 124));
+        header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 112));
         header.RowStyles.Add(new RowStyle(SizeType.Percent, 63));
         header.RowStyles.Add(new RowStyle(SizeType.Percent, 37));
-        var logo = DeviceMark(DeviceKind.Other, true, 42);
+        var logo = DeviceMark(DeviceKind.Other, true, 48);
         header.Controls.Add(logo, 0, 0);
         header.SetRowSpan(logo, 2);
         var title = new Label { Text = Text, Font = heading, Dock = DockStyle.Fill, Margin = Padding.Empty,
@@ -144,22 +153,25 @@ sealed class BatteryWindow : Form
             Font = small, ForeColor = Secondary, TextAlign = ContentAlignment.TopLeft, AutoEllipsis = true };
         header.Controls.Add(title, 1, 0);
         header.Controls.Add(summary, 1, 1);
+        searchButton = new DashboardButton { Glyph = MenuIcon.Search, Size = new Size(37, 37), Anchor = AnchorStyles.Left,
+            Margin = Padding.Empty, AccessibleName = "Поиск устройств", Enabled = false };
+        searchButton.Click += delegate { SetSearchOpen(!searchOpen, true); };
+        tips.SetToolTip(searchButton, "Поиск устройств (Ctrl+F)");
+        header.Controls.Add(searchButton, 2, 0);
+        header.SetRowSpan(searchButton, 2);
         refresh = new DashboardButton { Text = "Обновить", Glyph = MenuIcon.Refresh, Prominent = true,
-            Size = new Size(114, 36), Anchor = AnchorStyles.Right, Margin = Padding.Empty };
+            Size = new Size(112, 37), Anchor = AnchorStyles.Right, Margin = Padding.Empty };
         refresh.Click += delegate { RefreshReadings(); };
-        header.Controls.Add(refresh, 3, 0);
+        header.Controls.Add(refresh, 4, 0);
         header.SetRowSpan(refresh, 2);
         layout.Controls.Add(header, 0, 0);
 
-        var tools = new TableLayoutPanel { Dock = DockStyle.Fill, Margin = new Padding(0, 0, 0, 12), ColumnCount = 2, RowCount = 1 };
-        tools.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        tools.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 174));
-        tools.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        var searchField = new DashboardCard { Dock = DockStyle.Fill, Margin = new Padding(0, 0, 10, 0),
-            Padding = new Padding(10, 0, 10, 0), ColumnCount = 3, RowCount = 1 };
+        searchField = new DashboardCard { Dock = DockStyle.Fill, Margin = new Padding(0, 0, 0, 8),
+            Padding = new Padding(10, 2, 6, 2), ColumnCount = 4, RowCount = 1, Visible = false };
         searchField.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 25));
-        searchField.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 48));
+        searchField.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 53));
         searchField.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        searchField.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 30));
         searchField.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         var magnifier = new DashboardGlyph(MenuIcon.Search) { Dock = DockStyle.Fill, Margin = Padding.Empty };
         var searchLabel = new Label { Text = "Поиск", ForeColor = Secondary, Font = small, Dock = DockStyle.Fill,
@@ -177,74 +189,77 @@ sealed class BatteryWindow : Form
         searchField.Controls.Add(magnifier, 0, 0);
         searchField.Controls.Add(searchLabel, 1, 0);
         searchField.Controls.Add(search, 2, 0);
-        tools.Controls.Add(searchField, 0, 0);
-        var filter = new DashboardButton
+        clearSearch = new DashboardButton
         {
-            Text = "Все устройства", Glyph = MenuIcon.Filter, Dock = DockStyle.Fill, Margin = Padding.Empty,
-            AccessibleDescription = "Фильтр списка по состоянию заряда"
+            Text = "×", Quiet = true, Dock = DockStyle.Fill, Margin = Padding.Empty,
+            Font = deviceFont, Visible = false, AccessibleName = "Очистить поиск"
         };
-        filterMenu = new ContextMenuStrip();
-        WidgetMenuRenderer.Style(filterMenu, regular);
-        var filterOptions = new[] { "Все устройства", "Актуальный заряд", "Последний замер", "Без процента" };
-        for (int index = 0; index < filterOptions.Length; index++)
-        {
-            int option = index;
-            var item = new ToolStripMenuItem(filterOptions[index]) { CheckOnClick = true, Checked = index == 0 };
-            item.Click += delegate
-            {
-                selectedFilter = option;
-                foreach (ToolStripMenuItem choice in filterMenu.Items) choice.Checked = choice == item;
-                filter.Text = item.Text;
-                ApplyDashboardFilter();
-            };
-            filterMenu.Items.Add(item);
-        }
-        filter.Click += delegate { filterMenu.Show(filter, new Point(filter.Width, filter.Height), ToolStripDropDownDirection.BelowLeft); };
-        tools.Controls.Add(filter, 1, 0);
-        layout.Controls.Add(tools, 0, 1);
+        clearSearch.Click += delegate { search.Focus(); search.Clear(); };
+        searchField.Controls.Add(clearSearch, 3, 0);
+        layout.Controls.Add(searchField, 0, 1);
 
-        var frame = new TableLayoutPanel
+        frame = new TableLayoutPanel
         {
-            Dock = DockStyle.Fill, Margin = Padding.Empty, Padding = new Padding(1), ColumnCount = 1, RowCount = 2,
-            BackColor = Line
+            Dock = DockStyle.Fill, Margin = Padding.Empty, ColumnCount = 1, RowCount = 2
         };
         frame.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        frame.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
+        frame.RowStyles.Add(new RowStyle(SizeType.Absolute, 0));
         frame.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        columnHeader = DeviceColumns(false);
+        columnHeader = new TableLayoutPanel { Margin = Padding.Empty, Visible = false };
+        DeviceTile.SetColumns(columnHeader, value => value, 0);
         columnHeader.Dock = DockStyle.Fill;
         columnHeader.BackColor = SystemInformation.HighContrast ? SystemColors.Control : WidgetMenuRenderer.Background;
         columnHeader.Controls.Add(ColumnLabel("Устройство"), 0, 0);
         columnHeader.Controls.Add(ColumnLabel("Заряд"), 1, 0);
-        columnHeader.Controls.Add(ColumnLabel("Состояние"), 2, 0);
-        columnHeader.Controls.Add(ColumnLabel("Виджет", ContentAlignment.MiddleCenter), 3, 0);
+        var widgetLabel = ColumnLabel("На панели", ContentAlignment.MiddleCenter);
+        widgetLabel.Margin = new Padding(0, 0, 34, 0);
+        columnHeader.Controls.Add(widgetLabel, 2, 0);
         frame.Controls.Add(columnHeader, 0, 0);
-        list = new FlowLayoutPanel { Dock = DockStyle.Fill, Margin = Padding.Empty, FlowDirection = FlowDirection.TopDown,
-            WrapContents = false, AccessibleName = "Подключённые устройства", BackColor = Surface };
+        list = new DashboardList { Dock = DockStyle.Fill, Margin = Padding.Empty,
+            AccessibleName = "Подключённые устройства", BackColor = Background };
         list.SizeChanged += delegate { ResizeRows(); };
         frame.Controls.Add(list, 0, 1);
         layout.Controls.Add(frame, 0, 2);
-        search.TextChanged += delegate { ApplyDashboardFilter(); };
-        DpiChanged += delegate { BeginInvoke(new Action(() => { if (!exiting) RenderDashboardList(currentReadings, true); })); };
+        search.TextChanged += delegate { ApplySearch(); };
+        DpiChanged += delegate
+        {
+            BeginInvoke(new Action(() =>
+            {
+                if (exiting) return;
+                foreach (var row in list.Controls.OfType<DeviceTile>().ToList()) row.Dispose();
+                RenderDashboardList(currentReadings, true);
+            }));
+        };
 
         var footer = new TableLayoutPanel { Dock = DockStyle.Fill, Margin = Padding.Empty, Padding = new Padding(0, 8, 0, 0),
-            ColumnCount = 2, RowCount = 1 };
+            ColumnCount = 4, RowCount = 1 };
         footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        footer.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 104));
+        footer.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 223));
         footer.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 95));
         status = new Label { Dock = DockStyle.Fill, ForeColor = Secondary, Font = small, Margin = Padding.Empty,
             TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true };
         footer.Controls.Add(status, 0, 0);
-        var quit = new DashboardButton { Text = "Выход", Glyph = MenuIcon.Exit, Quiet = true, Size = new Size(89, 33),
+        var help = new DashboardButton { Text = "Помощь", Glyph = MenuIcon.Help, Quiet = true, Size = new Size(100, 36),
+            Anchor = AnchorStyles.Right, Margin = Padding.Empty };
+        help.Click += delegate { OpenUsageGuide(); };
+        footer.Controls.Add(help, 1, 0);
+        var diagnostics = new DashboardButton { Text = "Проверить подключение", Glyph = MenuIcon.Diagnostics, Size = new Size(216, 36),
+            Anchor = AnchorStyles.Right, Margin = Padding.Empty };
+        diagnostics.Click += delegate { OpenDiagnostics(); };
+        footer.Controls.Add(diagnostics, 2, 0);
+        var quit = new DashboardButton { Text = "Выход", Glyph = MenuIcon.Exit, Quiet = true, Size = new Size(90, 36),
             Anchor = AnchorStyles.Right, Margin = Padding.Empty };
         quit.Click += delegate { ExitApplication(); };
-        footer.Controls.Add(quit, 1, 0);
+        footer.Controls.Add(quit, 3, 0);
         layout.Controls.Add(footer, 0, 3);
 
-        batteryIcon = CreateBatteryIcon();
+        batteryIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath) ?? (Icon)SystemIcons.Application.Clone();
         Icon = batteryIcon;
         menu = new ContextMenuStrip();
-        WidgetMenuRenderer.Style(menu, regular);
-        menu.Items.Add(new ToolStripMenuItem("Управление устройствами", null, delegate { ShowWindow(); }) { Tag = MenuIcon.Devices });
+        var openWindow = new ToolStripMenuItem("Открыть список устройств", null, delegate { ShowWindow(); }) { Tag = MenuIcon.Devices };
+        menu.Opening += delegate { openWindow.Available = !Visible; };
+        menu.Items.Add(openWindow);
         var withCharge = new ToolStripMenuItem("На панели только с процентом") { Tag = MenuIcon.Charge, CheckOnClick = true, Checked = settings.OnlyWithCharge };
         withCharge.CheckedChanged += delegate
         {
@@ -253,37 +268,42 @@ sealed class BatteryWindow : Form
             SaveSettings();
         };
         var devices = new ToolStripMenuItem("Устройства на панели") { Tag = MenuIcon.Visibility };
-        WidgetMenuRenderer.Style((ToolStripDropDownMenu)devices.DropDown, regular);
+        var deviceMenu = (ToolStripDropDownMenu)devices.DropDown;
+        WidgetMenuRenderer.Style(deviceMenu, regular);
         devices.DropDownOpening += delegate
         {
-            while (devices.DropDownItems.Count > 0) devices.DropDownItems[0].Dispose();
-            foreach (var reading in PresentedReadings(currentReadings))
+            deviceMenu.SuspendLayout();
+            try
             {
-                var item = new ToolStripMenuItem(reading.Name + " · " + reading.Connection)
+                while (devices.DropDownItems.Count > 0) devices.DropDownItems[0].Dispose();
+                foreach (var reading in PresentedReadings(currentReadings))
                 {
-                    Checked = settings.IsEnabled(reading.Id), CheckOnClick = true, Tag = reading.Kind
-                };
-                item.CheckedChanged += delegate
-                {
-                    SetDeviceVisibility(reading, item.Checked);
-                    ShowReadings(currentReadings);
-                };
-                devices.DropDownItems.Add(item);
+                    var label = (reading.Name + " · " + reading.ConnectionLabel).Replace("&", "&&");
+                    var item = new ToolStripMenuItem(label)
+                    {
+                        Checked = settings.IsEnabled(reading.Id), CheckOnClick = true, Tag = reading.Kind
+                    };
+                    item.CheckedChanged += delegate
+                    {
+                        SetDeviceVisibility(reading.Id, item.Checked);
+                        ShowReadings(currentReadings);
+                    };
+                    devices.DropDownItems.Add(item);
+                }
+                if (devices.DropDownItems.Count == 0)
+                    devices.DropDownItems.Add(new ToolStripMenuItem("Устройства не найдены") { Enabled = false });
+                WidgetMenuRenderer.PrepareMenu(deviceMenu);
             }
-            if (devices.DropDownItems.Count == 0)
-                devices.DropDownItems.Add(new ToolStripMenuItem("Устройства не найдены") { Enabled = false });
+            finally { deviceMenu.ResumeLayout(true); }
         };
         devices.DropDownItems.Add(new ToolStripMenuItem()); // Keeps the submenu available before the first scan.
         menu.Items.Add(devices);
-        var deviceOrder = new ToolStripMenuItem("Имена и порядок", null, delegate { EditDeviceOrder(); }) { Tag = MenuIcon.Order };
+        var deviceOrder = new ToolStripMenuItem("Настройка устройств", null, delegate { EditDevice(null); }) { Tag = MenuIcon.Order };
         menu.Opening += delegate { deviceOrder.Enabled = currentReadings.Count > 0; };
         menu.Items.Add(deviceOrder);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(new ToolStripMenuItem("Обновить заряд", null, delegate { RefreshReadings(); }) { Tag = MenuIcon.Refresh });
         menu.Items.Add(withCharge);
-        var alertSettings = new ToolStripMenuItem("Пороги предупреждений", null, delegate { EditThresholds(); }) { Tag = MenuIcon.Alert };
-        menu.Opening += delegate { alertSettings.Enabled = currentReadings.Count > 0; };
-        menu.Items.Add(alertSettings);
         var startup = new ToolStripMenuItem("Запускать с Windows") { Tag = MenuIcon.Startup };
         menu.Opening += delegate
         {
@@ -305,13 +325,15 @@ sealed class BatteryWindow : Form
         };
         menu.Items.Add(startup);
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add(new ToolStripMenuItem("Скопировать сведения об устройствах", null, delegate { CopyDeviceInfo(); }) { Tag = MenuIcon.Copy });
-        menu.Items.Add(new ToolStripMenuItem("Скопировать список USB-устройств", null, delegate { CopyUsbInventory(); }) { Tag = MenuIcon.Copy });
+        menu.Items.Add(new ToolStripMenuItem("Проверить подключение", null, delegate { OpenDiagnostics(); }) { Tag = MenuIcon.Diagnostics });
+        menu.Items.Add(new ToolStripMenuItem("Помощь", null, delegate { OpenUsageGuide(); }) { Tag = MenuIcon.Help });
+        menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(new ToolStripMenuItem("Выход", null, delegate { ExitApplication(); }) { Tag = MenuIcon.Exit });
-        var options = new DashboardButton { Text = "Настройки", Glyph = MenuIcon.Settings, Size = new Size(116, 36),
+        WidgetMenuRenderer.Style(menu, regular);
+        var options = new DashboardButton { Text = "Настройки", Glyph = MenuIcon.Settings, Size = new Size(117, 37),
             Anchor = AnchorStyles.Left, Margin = Padding.Empty };
-        options.Click += delegate { menu.Show(options, new Point(0, options.Height)); };
-        header.Controls.Add(options, 2, 0);
+        options.Click += delegate { menu.Show(options, new Point(options.Width, options.Height + LogicalToDeviceUnits(6)), ToolStripDropDownDirection.BelowLeft); };
+        header.Controls.Add(options, 3, 0);
         header.SetRowSpan(options, 2);
         widget = new TaskbarWidget(ShowWindow) { ContextMenuStrip = menu };
         lowBatteryNotice = new LowBatteryNotice(ShowWindow);
@@ -323,6 +345,7 @@ sealed class BatteryWindow : Form
         timer.Tick += delegate { RefreshReadings(); };
         Shown += delegate
         {
+            RenderDashboardList(currentReadings, false);
             widget.Start();
             bluetoothConnections = new BluetoothConnections(RequestConnectionRefresh);
             timer.Start();
@@ -331,28 +354,36 @@ sealed class BatteryWindow : Form
         };
     }
 
-    private async void RefreshReadings()
+    private void RefreshReadings()
     {
         if (exiting) return;
         if (scanning || probing) { refreshPending = true; return; }
+        refreshWork = UpdateReadings();
+    }
+
+    private async Task UpdateReadings()
+    {
         scanning = true;
         refresh.Enabled = false;
-        status.Text = "Проверка устройств…";
+        status.Text = "Проверяем устройства…";
         try
         {
             var scan = await Hardware.Scan();
             if (exiting) return;
+            firstScanCompleted = true;
             currentReadings = lastCharge.Merge(scan.Readings, DateTimeOffset.Now);
             AdjustInitialHeight(currentReadings.Count);
-            ShowReadings(currentReadings);
-            status.Text = scan.StatusMessage ?? "Обновлено в " + DateTime.Now.ToString("HH:mm:ss");
+            ShowReadings(currentReadings, animate: true);
+            status.Text = scan.StatusMessage == null ? "Обновлено в " + DateTime.Now.ToString("HH:mm") :
+                "Часть устройств не удалось проверить";
             ApplyVisibility();
             ShowLowChargeAlerts();
         }
         catch (Exception)
         {
             if (exiting) return;
-            status.Text = "Ошибка обновления";
+            firstScanCompleted = true;
+            status.Text = "Не удалось обновить заряд";
             if (currentReadings.Count == 0)
                 ShowReadings(currentReadings, "Не удалось проверить устройства. Нажмите «Обновить».");
             else
@@ -386,7 +417,7 @@ sealed class BatteryWindow : Form
         connectionRefresh.Start();
     }
 
-    private async void ProbeSleepingReceivers()
+    private void ProbeSleepingReceivers()
     {
         if (scanning || probing || exiting) return;
         var candidates = new HashSet<string>(currentReadings.Where(reading =>
@@ -396,10 +427,15 @@ sealed class BatteryWindow : Form
         if (candidates.Count == 0) return;
         var receivers = new HashSet<string>(candidates.Select(id => id.EndsWith(":keyboard", StringComparison.OrdinalIgnoreCase)
             ? id.Substring(0, id.Length - ":keyboard".Length) : id), StringComparer.OrdinalIgnoreCase);
+        probeWork = ProbeReceivers(candidates, receivers);
+    }
+
+    private async Task ProbeReceivers(HashSet<string> candidates, HashSet<string> receivers)
+    {
         probing = true;
         try
         {
-            var readings = await System.Threading.Tasks.Task.Run(() => Native.ReadUsbDevices(null, receivers));
+            var readings = await Task.Run(() => Native.ReadUsbDevices(null, receivers));
             if (!exiting && readings.Any(reading => candidates.Contains(reading.Id) && reading.Level.HasValue)) refreshPending = true;
         }
         catch (System.ComponentModel.Win32Exception) { } // The periodic scan retries after handles change.
@@ -427,24 +463,15 @@ sealed class BatteryWindow : Form
         lowBatteryNotice.ShowReadings(alerts, Screen.FromControl(widget).WorkingArea);
     }
 
-    private void EditThresholds()
-    {
-        if (currentReadings.Count == 0) return;
-        ShowWindow();
-        using (var editor = new BatteryAlertsWindow(PresentedReadings(currentReadings), settings))
-        {
-            if (editor.ShowDialog(this) != DialogResult.OK) return;
-            editor.Apply(settings);
-        }
-        SaveSettings();
-        ShowReadings(currentReadings);
-        RequestConnectionRefresh();
-    }
-
     private void ApplyVisibility()
     {
-        widget.SetReadings(PresentedReadings(currentReadings).Where(reading => settings.IsEnabled(reading.Id) &&
-            (!settings.OnlyWithCharge || reading.Level.HasValue)));
+        widget.SetReadings(PresentedReadings(currentReadings).Where(IsShownInWidget));
+        UpdateSummary();
+    }
+
+    private bool IsShownInWidget(Reading reading)
+    {
+        return settings.IsEnabled(reading.Id) && (!settings.OnlyWithCharge || reading.Level.HasValue);
     }
 
     private IEnumerable<Reading> PresentedReadings(IEnumerable<Reading> readings)
@@ -456,11 +483,11 @@ sealed class BatteryWindow : Form
         });
     }
 
-    private void EditDeviceOrder()
+    private void EditDevice(string id)
     {
         if (currentReadings.Count == 0) return;
         ShowWindow();
-        using (var editor = new DeviceOrderWindow(settings.InDisplayOrder(currentReadings), settings))
+        using (var editor = new DeviceOrderWindow(settings.InDisplayOrder(currentReadings), settings, id))
         {
             if (editor.ShowDialog(this) != DialogResult.OK) return;
             editor.Apply(settings);
@@ -468,11 +495,12 @@ sealed class BatteryWindow : Form
         ShowReadings(currentReadings);
         ApplyVisibility();
         SaveSettings();
+        RequestConnectionRefresh();
     }
 
-    private void SetDeviceVisibility(Reading reading, bool enabled)
+    private void SetDeviceVisibility(string id, bool enabled)
     {
-        settings.SetEnabled(reading.Id, enabled);
+        settings.SetEnabled(id, enabled);
         ApplyVisibility();
         SaveSettings();
     }
@@ -484,50 +512,32 @@ sealed class BatteryWindow : Form
         catch (UnauthorizedAccessException) { status.Text = "Настройки не удалось сохранить"; }
     }
 
-    private void CopyDeviceInfo()
-    {
-        var lines = currentReadings.Select(reading =>
-        {
-            var state = reading.Level.HasValue ? reading.PercentText : reading.Status;
-            if (reading.IsStale && reading.SampledAt.HasValue)
-                state += " (последний замер " + reading.SampleTime + ") · " + reading.Status;
-            var power = reading.Charging == true ? "Заряжается" : reading.UsbPowered ? "Питание от USB" : "";
-            if (power.Length > 0 && state.IndexOf(power, StringComparison.OrdinalIgnoreCase) < 0) state += " · " + power;
-            return reading.Name + " · " + reading.Connection +
-                (reading.ProductCode == null ? "" : " · VID:PID " + reading.ProductCode) + " · " + state;
-        });
-        try
-        {
-            Clipboard.SetText(currentReadings.Count == 0 ? "Устройства не найдены" : string.Join(Environment.NewLine, lines));
-            status.Text = "Сведения скопированы";
-        }
-        catch (ExternalException)
-        {
-            ShowWindow();
-            status.Text = "Буфер обмена недоступен";
-        }
-    }
-
     private void ReportStartupError()
     {
         ShowWindow();
         status.Text = "Не удалось изменить автозапуск";
     }
 
-    private async void CopyUsbInventory()
+    private void OpenDiagnostics()
     {
-        var lines = await System.Threading.Tasks.Task.Run(() => Native.ReadUsbInventory());
-        if (exiting) return;
-        try
-        {
-            Clipboard.SetText(lines.Count == 0 ? "USB-устройства не найдены" : string.Join(Environment.NewLine, lines));
-            status.Text = "Список USB-устройств скопирован";
-        }
-        catch (ExternalException)
-        {
-            ShowWindow();
-            status.Text = "Буфер обмена недоступен";
-        }
+        ShowWindow();
+        using (var window = new BatteryDiagnosticsWindow(currentReadings, RefreshDiagnosticsSnapshot)) window.ShowDialog(this);
+    }
+
+    private async Task<IList<Reading>> RefreshDiagnosticsSnapshot()
+    {
+        if (probing && probeWork != null) await probeWork;
+        if (!scanning) RefreshReadings();
+        if (refreshWork != null) await refreshWork;
+        return currentReadings;
+    }
+
+    private void OpenUsageGuide()
+    {
+        ShowWindow();
+        DialogResult choice;
+        using (var window = new UsageGuideWindow()) choice = window.ShowDialog(this);
+        if (choice == DialogResult.Retry) OpenDiagnostics();
     }
 
     private void ExitApplication()
@@ -536,15 +546,36 @@ sealed class BatteryWindow : Form
         Close();
     }
 
-    private void ShowReadings(IList<Reading> readings, string message = null)
+    private void ShowReadings(IList<Reading> readings, string message = null, bool animate = false)
     {
-        emptyMessage = message ?? "Подключите устройство по Bluetooth, через USB-приёмник или кабель.";
-        RenderDashboardList(readings, true);
+        emptyMessage = message ?? NoDevicesMessage;
+        RenderDashboardList(readings, true, animate);
     }
 
-    private void ApplyDashboardFilter()
+    private void ApplySearch()
     {
+        clearSearch.Visible = search.TextLength > 0;
         RenderDashboardList(currentReadings, false);
+    }
+
+    private void SetSearchOpen(bool open, bool focus)
+    {
+        if (open && !devicesAvailable) return;
+        if (searchOpen != open)
+        {
+            searchOpen = open;
+            searchButton.Selected = open;
+            searchField.Visible = open;
+            layout.RowStyles[1].Height = open ? LogicalToDeviceUnits(46) : 0;
+            if (!open) search.Clear();
+        }
+        if (!focus) return;
+        if (open)
+        {
+            search.Focus();
+            search.SelectAll();
+        }
+        else searchButton.Focus();
     }
 
     private void AdjustInitialHeight(int count)
@@ -553,92 +584,116 @@ sealed class BatteryWindow : Form
         initialSizeAdjusted = true;
         if (WindowState != FormWindowState.Normal || ClientSize.Height != LogicalToDeviceUnits(InitialClientHeight)) return;
         int rows = Math.Max(2, Math.Min(5, count));
-        ClientSize = new Size(ClientSize.Width, LogicalToDeviceUnits(250 + DeviceRowHeight * rows));
+        var area = Screen.FromControl(this).WorkingArea;
+        int desired = LogicalToDeviceUnits(count == 0 ? 350 : 190 + (DeviceRowHeight + DeviceRowGap) * rows);
+        ClientSize = new Size(ClientSize.Width, Math.Min(desired, area.Height - (Height - ClientSize.Height)));
+        Top = Math.Max(area.Top, Math.Min(Top, area.Bottom - Height));
     }
 
-    private void RenderDashboardList(IList<Reading> readings, bool keepScroll)
+    private void RenderDashboardList(IList<Reading> readings, bool keepScroll, bool animate = false)
     {
+        SetDevicesAvailable(readings.Count > 0);
         int scroll = keepScroll ? Math.Abs(list.AutoScrollPosition.Y) : 0;
-        var focus = list.Controls.Cast<Control>().FirstOrDefault(card => card.ContainsFocus);
-        var focusedDevice = focus == null ? null : focus.Tag as string;
-        string query = search.Text.Trim();
+        string query = searchOpen ? search.Text.Trim().Replace('‑', '-') : "";
         var originals = readings.GroupBy(reading => reading.Id, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(group => group.Key, group => group.First().Name, StringComparer.OrdinalIgnoreCase);
-        var result = PresentedReadings(readings).Where(reading => MatchesFilter(reading, selectedFilter) &&
-            MatchesSearch(reading, query, originals[reading.Id])).ToList();
-        var fresh = readings.Count(reading => MatchesFilter(reading, 1));
-        summary.Text = result.Count == readings.Count
-            ? "Всего " + readings.Count + "  ·  Актуальных замеров " + fresh
-            : "Показано " + result.Count + " из " + readings.Count;
-        tips.RemoveAll();
+        var result = PresentedReadings(readings).Where(reading => MatchesSearch(reading, query, originals[reading.Id]))
+            .GroupBy(reading => reading.Id, StringComparer.OrdinalIgnoreCase).Select(group => group.First()).ToList();
+        UpdateSummary();
         tips.SetToolTip(refresh, "Обновить заряд (F5)");
-        tips.SetToolTip(summary, summary.Text);
 
+        var currentTiles = list.Controls.OfType<DeviceTile>().ToDictionary(row => row.DeviceId, StringComparer.OrdinalIgnoreCase);
+        var oldEmpty = list.Controls.Cast<Control>().FirstOrDefault(control => !(control is DeviceTile));
         list.SuspendLayout();
-        list.AutoScroll = false;
-        while (list.Controls.Count > 0) list.Controls[0].Dispose();
-        DashboardSwitch restoreFocus = null;
-        foreach (var reading in result)
+        for (int i = 0; i < result.Count; i++)
         {
-            var row = CreateRow(reading);
-            list.Controls.Add(row);
-            if (string.Equals(reading.Id, focusedDevice, StringComparison.OrdinalIgnoreCase))
-                restoreFocus = row.Controls.OfType<DashboardSwitch>().FirstOrDefault();
+            var reading = result[i];
+            DeviceTile row;
+            if (!currentTiles.TryGetValue(reading.Id, out row))
+            {
+                row = new DeviceTile(reading, DeviceDpi, DeviceRowHeight, DeviceRowGap, deviceFont, small,
+                    percentageFont, SetDeviceVisibility, EditDevice);
+                list.Controls.Add(row);
+            }
+            else currentTiles.Remove(reading.Id);
+            row.SetReading(reading, originals[reading.Id], IsLow(reading, settings.ThresholdFor(reading)),
+                settings.IsEnabled(reading.Id), animate, tips);
+            if (list.Controls.GetChildIndex(row) != i) list.Controls.SetChildIndex(row, i);
         }
+        foreach (var row in currentTiles.Values) row.Dispose();
         if (result.Count == 0)
-            list.Controls.Add(CreateEmptyCard(readings.Count == 0));
+        {
+            var key = readings.Count == 0 ? "empty:" + firstScanCompleted + ":" + emptyMessage : "no-matches";
+            if (oldEmpty == null || !Equals(oldEmpty.Tag, key))
+            {
+                if (oldEmpty != null) oldEmpty.Dispose();
+                var empty = CreateEmptyCard(readings.Count == 0);
+                empty.Tag = key;
+                list.Controls.Add(empty);
+            }
+        }
+        else if (oldEmpty != null) oldEmpty.Dispose();
         ResizeRows();
         list.ResumeLayout();
-        if (restoreFocus != null) restoreFocus.Focus();
         list.AutoScrollPosition = new Point(0, scroll);
+    }
+
+    private void SetDevicesAvailable(bool available)
+    {
+        if (devicesAvailable == available) return;
+        devicesAvailable = available;
+        searchButton.Enabled = available;
+        columnHeader.Visible = available;
+        frame.RowStyles[0].Height = available ? LogicalToDeviceUnits(29) : 0;
+        if (!available) SetSearchOpen(false, false);
+    }
+
+    private void UpdateSummary()
+    {
+        summary.Text = currentReadings.Count > 0 ? "Подключено " + currentReadings.Count + "   ·   Для панели выбрано " +
+            currentReadings.Count(IsShownInWidget) : firstScanCompleted ? "" : "Ищем устройства…";
+        tips.SetToolTip(summary, "Включайте показ нужных устройств переключателями в списке");
     }
 
     private Control CreateEmptyCard(bool noDevices)
     {
-        var card = new TableLayoutPanel { Height = LogicalToDeviceUnits(96), Margin = Padding.Empty, ColumnCount = 1, RowCount = 2,
-            Padding = new Padding(LogicalToDeviceUnits(15)) };
-        card.RowStyles.Add(new RowStyle(SizeType.Percent, 40));
-        card.RowStyles.Add(new RowStyle(SizeType.Percent, 60));
-        card.Controls.Add(new Label { Text = noDevices ? "Список устройств пуст" : "Совпадений нет",
-            Font = deviceFont, ForeColor = Primary, Dock = DockStyle.Fill, Margin = Padding.Empty, AutoEllipsis = true }, 0, 0);
-        card.Controls.Add(new Label { Text = noDevices ? emptyMessage : "Измените запрос или фильтр.",
-            ForeColor = Secondary, Dock = DockStyle.Fill, Margin = Padding.Empty }, 0, 1);
+        var card = new DashboardCard { Height = LogicalToDeviceUnits(noDevices ? 162 : 131), Margin = Padding.Empty,
+            ColumnCount = 1, RowCount = 3, Padding = new Padding(LogicalToDeviceUnits(20), LogicalToDeviceUnits(15),
+                LogicalToDeviceUnits(20), LogicalToDeviceUnits(13)) };
+        card.RowStyles.Add(new RowStyle(SizeType.Absolute, LogicalToDeviceUnits(24)));
+        card.RowStyles.Add(new RowStyle(SizeType.Absolute, LogicalToDeviceUnits(noDevices ? 48 : 33)));
+        card.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        card.Controls.Add(new Label { Text = noDevices ? (firstScanCompleted ? "Подключите устройство" : "Ищем ваши устройства") : "Совпадений нет",
+            Font = deviceFont, ForeColor = Primary, Dock = DockStyle.Fill, Margin = Padding.Empty }, 0, 0);
+        card.Controls.Add(new Label { Text = noDevices ? (firstScanCompleted ? emptyMessage :
+            "Проверяем, какие устройства подключены. Их заряд появится здесь и на панели задач.") :
+            "Проверьте название или очистите поиск.",
+            ForeColor = Secondary, Dock = DockStyle.Fill, Margin = Padding.Empty, AutoEllipsis = true }, 0, 1);
+        var action = new DashboardButton
+        {
+            Text = noDevices ? "Как подключить" : "Очистить поиск", Glyph = noDevices ? (MenuIcon?)MenuIcon.Help : null,
+            Margin = Padding.Empty, Size = LogicalToDeviceUnits(new Size(166, 34)), Anchor = AnchorStyles.Left
+        };
+        action.Click += delegate
+        {
+            if (noDevices) OpenUsageGuide();
+            else { search.Focus(); search.Clear(); }
+        };
+        card.Controls.Add(action, 0, 2);
         return card;
     }
 
     private static bool MatchesSearch(Reading reading, string query, string originalName)
     {
         if (query.Length == 0) return true;
-        var fields = new[] { reading.Name, reading.Connection, reading.ProductCode, originalName };
-        return fields.Any(value => value != null && value.IndexOf(query, StringComparison.CurrentCultureIgnoreCase) >= 0);
+        var fields = new[] { reading.Name, reading.Connection, reading.ConnectionLabel, reading.ProductCode, originalName };
+        return fields.Any(value => value != null && value.Replace('‑', '-').IndexOf(query, StringComparison.CurrentCultureIgnoreCase) >= 0);
     }
 
-    internal static bool MatchesFilter(Reading reading, int selection)
+    private static bool IsLow(Reading reading, int threshold)
     {
-        switch (selection)
-        {
-            case 1: return reading.Level.HasValue && !reading.IsStale;
-            case 2: return reading.Level.HasValue && reading.IsStale;
-            case 3: return !reading.Level.HasValue;
-            default: return true;
-        }
-    }
-
-    private const int ChargeColumnWidth = 115;
-    private const int StateColumnWidth = 145;
-    private const int WidgetColumnWidth = 65;
-    private const int DeviceInset = 14;
-
-    private TableLayoutPanel DeviceColumns(bool scale)
-    {
-        var row = new TableLayoutPanel { ColumnCount = 4, RowCount = 1, Margin = Padding.Empty };
-        row.Padding = new Padding(scale ? LogicalToDeviceUnits(DeviceInset) : DeviceInset, scale ? 1 : 0, 0, 0);
-        row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, scale ? LogicalToDeviceUnits(ChargeColumnWidth) : ChargeColumnWidth));
-        row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, scale ? LogicalToDeviceUnits(StateColumnWidth) : StateColumnWidth));
-        row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, scale ? LogicalToDeviceUnits(WidgetColumnWidth) : WidgetColumnWidth));
-        row.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        return row;
+        return !reading.IsStale && reading.Level.HasValue && threshold > 0 && reading.Level <= threshold &&
+            reading.Charging != true && !reading.UsbPowered;
     }
 
     private Label ColumnLabel(string label, ContentAlignment alignment = ContentAlignment.MiddleLeft)
@@ -650,113 +705,23 @@ sealed class BatteryWindow : Form
         };
     }
 
-    private Control CreateRow(Reading reading)
-    {
-        int threshold = settings.ThresholdFor(reading);
-        bool low = !reading.IsStale && reading.Level.HasValue && threshold > 0 && reading.Level <= threshold &&
-            reading.Charging != true && !reading.UsbPowered;
-        bool powered = reading.Charging == true || reading.UsbPowered;
-        string state = reading.Charging == true ? "Заряжается" :
-            reading.UsbPowered ? "Питание от USB" :
-            reading.IsStale ? "Последний замер" :
-            !reading.Level.HasValue ? reading.Status : low ? "Низкий заряд" :
-            reading.Approximate ? "Оценка заряда" : "Актуально";
-
-        var row = DeviceColumns(true);
-        row.Tag = reading.Id;
-        row.Height = LogicalToDeviceUnits(DeviceRowHeight);
-        row.AccessibleName = reading.Name;
-        row.BackColor = Surface;
-        row.Paint += delegate(object sender, PaintEventArgs e)
-        {
-            using (var pen = new Pen(Line)) e.Graphics.DrawLine(pen, 0, 0, row.Width, 0);
-        };
-
-        var device = new TableLayoutPanel { Dock = DockStyle.Fill, Margin = new Padding(0, 0, LogicalToDeviceUnits(16), 0),
-            ColumnCount = 2, RowCount = 1 };
-        device.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, LogicalToDeviceUnits(44)));
-        device.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        device.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        device.Controls.Add(DeviceMark(reading.Kind, false, LogicalToDeviceUnits(34)), 0, 0);
-        var title = new TableLayoutPanel { Dock = DockStyle.Fill, Margin = Padding.Empty,
-            Padding = new Padding(0, LogicalToDeviceUnits(10), 0, LogicalToDeviceUnits(9)),
-            ColumnCount = 1, RowCount = 2 };
-        title.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        title.RowStyles.Add(new RowStyle(SizeType.Percent, 56));
-        title.RowStyles.Add(new RowStyle(SizeType.Percent, 44));
-        var name = new Label { Text = reading.Name, Font = deviceFont, ForeColor = Primary, Dock = DockStyle.Fill, Margin = Padding.Empty,
-            AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft };
-        var transport = ColumnLabel(reading.Connection);
-        title.Controls.Add(name, 0, 0);
-        title.Controls.Add(transport, 0, 1);
-        device.Controls.Add(title, 1, 0);
-        row.Controls.Add(device, 0, 0);
-        tips.SetToolTip(name, reading.Name);
-        tips.SetToolTip(transport, reading.Connection);
-
-        var percentage = new Label
-        {
-            Text = reading.PercentText, Font = percentageFont,
-            ForeColor = reading.IsStale || !reading.Level.HasValue ? Secondary : low && !SystemInformation.HighContrast ?
-                WidgetMenuRenderer.Warning : Primary,
-            Dock = DockStyle.Fill, Margin = Padding.Empty, TextAlign = ContentAlignment.MiddleLeft,
-            AccessibleName = reading.Level.HasValue ? PercentLabel(reading) : reading.Status
-        };
-
-        if (reading.Level.HasValue)
-        {
-            var charge = new TableLayoutPanel { Dock = DockStyle.Fill, Margin = new Padding(0, 0, LogicalToDeviceUnits(22), 0),
-                Padding = new Padding(0, LogicalToDeviceUnits(10), 0, LogicalToDeviceUnits(13)), ColumnCount = 1, RowCount = 2 };
-            charge.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            charge.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            charge.RowStyles.Add(new RowStyle(SizeType.Absolute, LogicalToDeviceUnits(4)));
-            var meterColor = reading.IsStale ? Secondary : low && !SystemInformation.HighContrast ? WidgetMenuRenderer.Warning : Accent;
-            charge.Controls.Add(percentage, 0, 0);
-            charge.Controls.Add(new DashboardMeter(reading.Level.Value, meterColor, reading.IsStale)
-                { Dock = DockStyle.Fill, Margin = Padding.Empty }, 0, 1);
-            row.Controls.Add(charge, 1, 0);
-        }
-        else row.Controls.Add(percentage, 1, 0);
-
-        var stateInk = SystemInformation.HighContrast ? SystemColors.WindowText : low ? WidgetMenuRenderer.Warning :
-            powered ? Accent : Secondary;
-        var badge = new DashboardState(stateInk, powered || low)
-        {
-            Text = state, Font = small, Dock = DockStyle.Fill, Margin = new Padding(0, 0, LogicalToDeviceUnits(8), 0)
-        };
-        var statusDetail = reading.SampledAt.HasValue ? "Замер " + reading.SampleTime : reading.Status;
-        tips.SetToolTip(badge, state == statusDetail ? state : state + Environment.NewLine + statusDetail);
-        if (reading.SampledAt.HasValue) tips.SetToolTip(percentage, statusDetail);
-        row.Controls.Add(badge, 2, 0);
-
-        var visible = new DashboardSwitch
-        {
-            AccessibleName = "Показывать на панели задач: " + reading.Name, Dock = DockStyle.Fill,
-            Margin = Padding.Empty, Checked = settings.IsEnabled(reading.Id)
-        };
-        visible.CheckedChanged += delegate { SetDeviceVisibility(reading, visible.Checked); };
-        tips.SetToolTip(visible, "Показывать на панели задач");
-        row.Controls.Add(visible, 3, 0);
-        return row;
-    }
-
-    private static string PercentLabel(Reading reading)
-    {
-        return (reading.IsStale ? "Последний замер " : "Заряд ") + reading.PercentText;
-    }
-
-    private static Control DeviceMark(DeviceKind kind, bool header, int size)
+    internal static Control DeviceMark(DeviceKind kind, bool header, int size)
     {
         var mark = new Panel { Size = new Size(size, size), Anchor = AnchorStyles.Left, Margin = Padding.Empty };
         mark.Paint += delegate(object sender, PaintEventArgs e)
         {
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            Color tint = SystemInformation.HighContrast ? SystemColors.Control :
-                header ? Color.FromArgb(34, 61, 51) : Color.FromArgb(43, 49, 58);
-            using (var background = new SolidBrush(tint))
-            using (var badge = WidgetMenuRenderer.Rounded(mark.ClientRectangle, mark.Width * 0.21f))
+            bool contrast = SystemInformation.HighContrast;
+            Color tint = WidgetMenuRenderer.Blend(WidgetMenuRenderer.Surface, WidgetMenuRenderer.Accent, header ? 0.27f : 0.11f);
+            using (var badge = WidgetMenuRenderer.Rounded(new RectangleF(0.5f, 0.5f, mark.Width - 1, mark.Height - 1), mark.Width * 0.26f))
+            using (var background = contrast ? (Brush)new SolidBrush(SystemColors.Control) :
+                new LinearGradientBrush(mark.ClientRectangle, tint, WidgetMenuRenderer.Blend(tint, Background, 0.4f), 55))
+            using (var edge = new Pen(contrast ? SystemColors.WindowText : WidgetMenuRenderer.Blend(tint, Primary, 0.12f)))
+            {
                 g.FillPath(background, badge);
+                g.DrawPath(edge, badge);
+            }
             float scale = mark.Width / 30f;
             var state = g.Save();
             g.TranslateTransform(mark.Width / 2f, (mark.Height - 16 * scale) / 2f);
@@ -779,8 +744,13 @@ sealed class BatteryWindow : Form
         if (headerPadding.Right != scrollWidth)
             columnHeader.Padding = new Padding(headerPadding.Left, headerPadding.Top, scrollWidth, headerPadding.Bottom);
         list.SuspendLayout();
+        DeviceTile.AdjustColumns(columnHeader, width, DeviceDpi);
         foreach (var row in rows)
+        {
             if (row.Width != width) row.Width = width;
+            var tile = row as DeviceTile;
+            if (tile != null) DeviceTile.AdjustColumns(tile, width, DeviceDpi);
+        }
         if (!overflowing) list.AutoScrollPosition = Point.Empty;
         list.AutoScroll = overflowing;
         list.ResumeLayout();
@@ -789,20 +759,24 @@ sealed class BatteryWindow : Form
 
     protected override bool ProcessCmdKey(ref Message message, Keys keyData)
     {
+        if (keyData == Keys.F1)
+        {
+            OpenUsageGuide();
+            return true;
+        }
         if (keyData == Keys.F5)
         {
             RefreshReadings();
             return true;
         }
-        if (keyData == (Keys.Control | Keys.F))
+        if (keyData == (Keys.Control | Keys.F) && devicesAvailable)
         {
-            search.Focus();
-            search.SelectAll();
+            SetSearchOpen(true, true);
             return true;
         }
-        if (keyData == Keys.Escape && search.ContainsFocus && search.Text.Length > 0)
+        if (keyData == Keys.Escape && searchOpen)
         {
-            search.Clear();
+            SetSearchOpen(false, true);
             return true;
         }
         return base.ProcessCmdKey(ref message, keyData);
@@ -854,7 +828,6 @@ sealed class BatteryWindow : Form
             lowBatteryNotice.Dispose();
             widget.Dispose();
             menu.Dispose();
-            filterMenu.Dispose();
             tips.Dispose();
         }
         base.Dispose(disposing);
@@ -869,26 +842,4 @@ sealed class BatteryWindow : Form
         }
     }
 
-    private static Icon CreateBatteryIcon()
-    {
-        using (var bitmap = new Bitmap(32, 32))
-        using (var graphics = Graphics.FromImage(bitmap))
-        using (var outline = new Pen(Accent, 2))
-        using (var fill = new SolidBrush(Accent))
-        {
-            graphics.DrawRectangle(outline, 3, 8, 23, 16);
-            graphics.FillRectangle(fill, 27, 12, 3, 8);
-            graphics.FillRectangle(fill, 7, 12, 15, 8);
-            return CopyIcon(bitmap);
-        }
-    }
-
-    private static Icon CopyIcon(Bitmap bitmap)
-    {
-        var handle = bitmap.GetHicon();
-        try { return (Icon)Icon.FromHandle(handle).Clone(); }
-        finally { DestroyIcon(handle); }
-    }
-
-    [DllImport("user32.dll")] private static extern bool DestroyIcon(IntPtr icon);
 }
