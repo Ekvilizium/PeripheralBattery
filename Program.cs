@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
@@ -10,10 +11,10 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
-[assembly: System.Reflection.AssemblyVersion("1.4.3.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.4.3.0")]
+[assembly: System.Reflection.AssemblyVersion("1.4.5.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.4.5.0")]
 [assembly: System.Reflection.AssemblyTitle("PeripheralBattery")]
-[assembly: System.Reflection.AssemblyDescription("Battery status for connected devices on the Windows taskbar")]
+[assembly: System.Reflection.AssemblyDescription("Заряд підключених пристроїв на панелі завдань Windows")]
 
 static class Program
 {
@@ -22,11 +23,14 @@ static class Program
     [STAThread]
     private static void Main(string[] args)
     {
+        var ukrainian = CultureInfo.GetCultureInfo("uk-UA");
+        Thread.CurrentThread.CurrentCulture = ukrainian;
+        Thread.CurrentThread.CurrentUICulture = ukrainian;
         if (!WindowsCompatibility.HasFramework48())
         {
-            const string message = "Для запуска установите .NET Framework 4.8 или новее.";
+            const string message = "Щоб запустити програму, установіть .NET Framework 4.8 або новішу версію.";
             if (args.Length == 2 && args[0] == "--scan") File.WriteAllText(args[1], message);
-            else MessageBox.Show(message, "Заряд устройств", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            else MessageBox.Show(message, "Заряд пристроїв", MessageBoxButtons.OK, MessageBoxIcon.Information);
             Environment.ExitCode = 1;
             return;
         }
@@ -37,7 +41,7 @@ static class Program
                 var scan = Hardware.Scan().GetAwaiter().GetResult();
                 var rows = scan.Readings.Select(row => string.Join("\t", row.Name, row.Connection,
                     (row.Level.HasValue ? row.PercentText : row.Status) +
-                    (row.Charging == true ? " · Заряжается" : row.Charging == false ? " · Не заряжается" : "")));
+                    (row.Charging == true ? " · Заряджається" : row.Charging == false ? " · Не заряджається" : "")));
                 if (scan.StatusMessage != null) rows = rows.Concat(new[] { scan.StatusMessage });
                 File.WriteAllLines(args[1], rows);
             }
@@ -49,19 +53,19 @@ static class Program
             return;
         }
 
+        bool background = (args.Length == 1 && args[0] == "--background") || LoginStartup.IsStartupActivation();
         bool firstInstance;
         using (var instance = new Mutex(true, "Local\\PeripheralBattery", out firstInstance))
         {
             if (!firstInstance)
             {
-                PostMessage(new IntPtr(0xffff), ShowDetailsMessage, IntPtr.Zero, IntPtr.Zero);
+                if (!background) PostMessage(new IntPtr(0xffff), ShowDetailsMessage, IntPtr.Zero, IntPtr.Zero);
                 return;
             }
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             var window = new BatteryWindow();
-            if (args.Length == 1 && args[0] == "--background")
-                window.Shown += delegate { window.Hide(); };
+            if (background) window.Shown += delegate { window.Hide(); };
             Application.Run(window);
         }
     }
@@ -93,17 +97,16 @@ sealed class BatteryWindow : Form
     private readonly System.Windows.Forms.Timer connectionRefresh;
     private readonly System.Windows.Forms.Timer receiverProbe;
     private BluetoothConnections bluetoothConnections;
-    private readonly WidgetSettings settings = new WidgetSettings(Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PeripheralBattery", "settings.xml"));
+    private readonly WidgetSettings settings = new WidgetSettings(WindowsCompatibility.SettingsFile());
     private IList<Reading> currentReadings = new Reading[0];
     private readonly System.Windows.Forms.Timer timer;
     private readonly Icon batteryIcon;
-    private readonly Font heading = new Font("Segoe UI Semibold", 23);
+    private readonly Font heading = new Font("Segoe UI Semibold", 22);
     private readonly Font deviceFont = new Font("Segoe UI Semibold", 11.5f);
     private readonly Font percentageFont = new Font("Segoe UI Semibold", 20);
     private readonly Font regular = new Font("Segoe UI", 10);
     private readonly Font small = new Font("Segoe UI", 9);
-    private const string NoDevicesMessage = "Включите беспроводное устройство и подключите его по Bluetooth или через USB‑приёмник.";
+    private const string NoDevicesMessage = "Увімкніть бездротовий пристрій і підключіть його через Bluetooth або USB‑приймач.";
     private string emptyMessage = NoDevicesMessage;
     private bool scanning, probing, refreshPending, exiting, initialSizeAdjusted, firstScanCompleted, devicesAvailable, searchOpen;
     private Task refreshWork, probeWork;
@@ -113,7 +116,7 @@ sealed class BatteryWindow : Form
 
     public BatteryWindow()
     {
-        Text = "Заряд устройств";
+        Text = "Заряд пристроїв";
         ShowInTaskbar = false;
         StartPosition = FormStartPosition.CenterScreen;
         AutoScaleDimensions = new SizeF(96, 96);
@@ -140,7 +143,7 @@ sealed class BatteryWindow : Form
         header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 62));
         header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 46));
-        header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 124));
+        header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 140));
         header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 112));
         header.RowStyles.Add(new RowStyle(SizeType.Percent, 63));
         header.RowStyles.Add(new RowStyle(SizeType.Percent, 37));
@@ -149,17 +152,17 @@ sealed class BatteryWindow : Form
         header.SetRowSpan(logo, 2);
         var title = new Label { Text = Text, Font = heading, Dock = DockStyle.Fill, Margin = Padding.Empty,
             TextAlign = ContentAlignment.BottomLeft, AutoEllipsis = true };
-        summary = new Label { Text = "Поиск устройств…", Dock = DockStyle.Fill, Margin = Padding.Empty,
+        summary = new Label { Text = "Пошук пристроїв…", Dock = DockStyle.Fill, Margin = Padding.Empty,
             Font = small, ForeColor = Secondary, TextAlign = ContentAlignment.TopLeft, AutoEllipsis = true };
         header.Controls.Add(title, 1, 0);
         header.Controls.Add(summary, 1, 1);
         searchButton = new DashboardButton { Glyph = MenuIcon.Search, Size = new Size(37, 37), Anchor = AnchorStyles.Left,
-            Margin = Padding.Empty, AccessibleName = "Поиск устройств", Enabled = false };
+            Margin = Padding.Empty, AccessibleName = "Пошук пристроїв", Enabled = false };
         searchButton.Click += delegate { SetSearchOpen(!searchOpen, true); };
-        tips.SetToolTip(searchButton, "Поиск устройств (Ctrl+F)");
+        tips.SetToolTip(searchButton, "Пошук пристроїв (Ctrl+F)");
         header.Controls.Add(searchButton, 2, 0);
         header.SetRowSpan(searchButton, 2);
-        refresh = new DashboardButton { Text = "Обновить", Glyph = MenuIcon.Refresh, Prominent = true,
+        refresh = new DashboardButton { Text = "Оновити", Glyph = MenuIcon.Refresh, Prominent = true,
             Size = new Size(112, 37), Anchor = AnchorStyles.Right, Margin = Padding.Empty };
         refresh.Click += delegate { RefreshReadings(); };
         header.Controls.Add(refresh, 4, 0);
@@ -174,12 +177,12 @@ sealed class BatteryWindow : Form
         searchField.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 30));
         searchField.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         var magnifier = new DashboardGlyph(MenuIcon.Search) { Dock = DockStyle.Fill, Margin = Padding.Empty };
-        var searchLabel = new Label { Text = "Поиск", ForeColor = Secondary, Font = small, Dock = DockStyle.Fill,
+        var searchLabel = new Label { Text = "Пошук", ForeColor = Secondary, Font = small, Dock = DockStyle.Fill,
             Margin = Padding.Empty, TextAlign = ContentAlignment.MiddleLeft, Cursor = Cursors.IBeam };
         search = new TextBox
         {
             BorderStyle = BorderStyle.None, MaxLength = 120, Anchor = AnchorStyles.Left | AnchorStyles.Right, Margin = Padding.Empty,
-            AccessibleName = "Поиск устройств", BackColor = searchField.BackColor, ForeColor = Primary
+            AccessibleName = "Пошук пристроїв", BackColor = searchField.BackColor, ForeColor = Primary
         };
         magnifier.Click += delegate { search.Focus(); };
         searchLabel.Click += delegate { search.Focus(); };
@@ -192,7 +195,7 @@ sealed class BatteryWindow : Form
         clearSearch = new DashboardButton
         {
             Text = "×", Quiet = true, Dock = DockStyle.Fill, Margin = Padding.Empty,
-            Font = deviceFont, Visible = false, AccessibleName = "Очистить поиск"
+            Font = deviceFont, Visible = false, AccessibleName = "Очистити пошук"
         };
         clearSearch.Click += delegate { search.Focus(); search.Clear(); };
         searchField.Controls.Add(clearSearch, 3, 0);
@@ -209,14 +212,14 @@ sealed class BatteryWindow : Form
         DeviceTile.SetColumns(columnHeader, value => value, 0);
         columnHeader.Dock = DockStyle.Fill;
         columnHeader.BackColor = SystemInformation.HighContrast ? SystemColors.Control : WidgetMenuRenderer.Background;
-        columnHeader.Controls.Add(ColumnLabel("Устройство"), 0, 0);
+        columnHeader.Controls.Add(ColumnLabel("Пристрій"), 0, 0);
         columnHeader.Controls.Add(ColumnLabel("Заряд"), 1, 0);
-        var widgetLabel = ColumnLabel("На панели", ContentAlignment.MiddleCenter);
+        var widgetLabel = ColumnLabel("На панелі", ContentAlignment.MiddleCenter);
         widgetLabel.Margin = new Padding(0, 0, 34, 0);
         columnHeader.Controls.Add(widgetLabel, 2, 0);
         frame.Controls.Add(columnHeader, 0, 0);
         list = new DashboardList { Dock = DockStyle.Fill, Margin = Padding.Empty,
-            AccessibleName = "Подключённые устройства", BackColor = Background };
+            AccessibleName = "Підключені пристрої", BackColor = Background };
         list.SizeChanged += delegate { ResizeRows(); };
         frame.Controls.Add(list, 0, 1);
         layout.Controls.Add(frame, 0, 2);
@@ -240,15 +243,15 @@ sealed class BatteryWindow : Form
         status = new Label { Dock = DockStyle.Fill, ForeColor = Secondary, Font = small, Margin = Padding.Empty,
             TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true };
         footer.Controls.Add(status, 0, 0);
-        var help = new DashboardButton { Text = "Помощь", Glyph = MenuIcon.Help, Quiet = true, Size = new Size(100, 36),
+        var help = new DashboardButton { Text = "Довідка", Glyph = MenuIcon.Help, Quiet = true, Size = new Size(100, 36),
             Anchor = AnchorStyles.Right, Margin = Padding.Empty };
         help.Click += delegate { OpenUsageGuide(); };
         footer.Controls.Add(help, 1, 0);
-        var diagnostics = new DashboardButton { Text = "Проверить подключение", Glyph = MenuIcon.Diagnostics, Size = new Size(216, 36),
+        var diagnostics = new DashboardButton { Text = "Перевірити підключення", Glyph = MenuIcon.Diagnostics, Size = new Size(216, 36),
             Anchor = AnchorStyles.Right, Margin = Padding.Empty };
         diagnostics.Click += delegate { OpenDiagnostics(); };
         footer.Controls.Add(diagnostics, 2, 0);
-        var quit = new DashboardButton { Text = "Выход", Glyph = MenuIcon.Exit, Quiet = true, Size = new Size(90, 36),
+        var quit = new DashboardButton { Text = "Вихід", Glyph = MenuIcon.Exit, Quiet = true, Size = new Size(90, 36),
             Anchor = AnchorStyles.Right, Margin = Padding.Empty };
         quit.Click += delegate { ExitApplication(); };
         footer.Controls.Add(quit, 3, 0);
@@ -257,17 +260,17 @@ sealed class BatteryWindow : Form
         batteryIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath) ?? (Icon)SystemIcons.Application.Clone();
         Icon = batteryIcon;
         menu = new ContextMenuStrip();
-        var openWindow = new ToolStripMenuItem("Открыть список устройств", null, delegate { ShowWindow(); }) { Tag = MenuIcon.Devices };
+        var openWindow = new ToolStripMenuItem("Відкрити список пристроїв", null, delegate { ShowWindow(); }) { Tag = MenuIcon.Devices };
         menu.Opening += delegate { openWindow.Available = !Visible; };
         menu.Items.Add(openWindow);
-        var withCharge = new ToolStripMenuItem("На панели только с процентом") { Tag = MenuIcon.Charge, CheckOnClick = true, Checked = settings.OnlyWithCharge };
+        var withCharge = new ToolStripMenuItem("На панелі лише з відомим зарядом") { Tag = MenuIcon.Charge, CheckOnClick = true, Checked = settings.OnlyWithCharge };
         withCharge.CheckedChanged += delegate
         {
             settings.OnlyWithCharge = withCharge.Checked;
             ApplyVisibility();
             SaveSettings();
         };
-        var devices = new ToolStripMenuItem("Устройства на панели") { Tag = MenuIcon.Visibility };
+        var devices = new ToolStripMenuItem("Пристрої на панелі") { Tag = MenuIcon.Visibility };
         var deviceMenu = (ToolStripDropDownMenu)devices.DropDown;
         WidgetMenuRenderer.Style(deviceMenu, regular);
         devices.DropDownOpening += delegate
@@ -291,46 +294,60 @@ sealed class BatteryWindow : Form
                     devices.DropDownItems.Add(item);
                 }
                 if (devices.DropDownItems.Count == 0)
-                    devices.DropDownItems.Add(new ToolStripMenuItem("Устройства не найдены") { Enabled = false });
+                    devices.DropDownItems.Add(new ToolStripMenuItem("Пристроїв не знайдено") { Enabled = false });
                 WidgetMenuRenderer.PrepareMenu(deviceMenu);
             }
             finally { deviceMenu.ResumeLayout(true); }
         };
         devices.DropDownItems.Add(new ToolStripMenuItem()); // Keeps the submenu available before the first scan.
         menu.Items.Add(devices);
-        var deviceOrder = new ToolStripMenuItem("Настройка устройств", null, delegate { EditDevice(null); }) { Tag = MenuIcon.Order };
+        var deviceOrder = new ToolStripMenuItem("Налаштування пристроїв", null, delegate { EditDevice(null); }) { Tag = MenuIcon.Order };
         menu.Opening += delegate { deviceOrder.Enabled = currentReadings.Count > 0; };
         menu.Items.Add(deviceOrder);
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add(new ToolStripMenuItem("Обновить заряд", null, delegate { RefreshReadings(); }) { Tag = MenuIcon.Refresh });
+        menu.Items.Add(new ToolStripMenuItem("Оновити заряд", null, delegate { RefreshReadings(); }) { Tag = MenuIcon.Refresh });
         menu.Items.Add(withCharge);
-        var startup = new ToolStripMenuItem("Запускать с Windows") { Tag = MenuIcon.Startup };
-        menu.Opening += delegate
+        var startup = new ToolStripMenuItem("Запускати разом із Windows") { Tag = MenuIcon.Startup };
+        bool startupBusy = false;
+        menu.Opening += async delegate
         {
-            try { startup.Checked = LoginStartup.IsRegistered(); startup.Enabled = true; }
-            catch (UnauthorizedAccessException) { startup.Enabled = false; }
-            catch (SecurityException) { startup.Enabled = false; }
-            catch (IOException) { startup.Enabled = false; }
+            if (startupBusy) return;
+            startupBusy = true;
+            startup.Enabled = false;
+            try { startup.Checked = await LoginStartup.IsRegistered(); startup.Enabled = true; }
+            catch (UnauthorizedAccessException) { }
+            catch (SecurityException) { }
+            catch (IOException) { }
+            catch (InvalidOperationException) { }
+            catch (COMException) { }
+            finally { startupBusy = false; }
         };
-        startup.Click += delegate
+        startup.Click += async delegate
         {
+            if (startupBusy) return;
+            startupBusy = true;
+            startup.Enabled = false;
             try
             {
-                LoginStartup.SetRegistered(!startup.Checked, Application.ExecutablePath);
-                startup.Checked = !startup.Checked;
+                bool requested = !startup.Checked;
+                startup.Checked = await LoginStartup.SetRegistered(requested, Application.ExecutablePath);
+                if (startup.Checked != requested) ReportStartupError();
             }
             catch (UnauthorizedAccessException) { ReportStartupError(); }
             catch (SecurityException) { ReportStartupError(); }
             catch (IOException) { ReportStartupError(); }
+            catch (InvalidOperationException) { ReportStartupError(); }
+            catch (COMException) { ReportStartupError(); }
+            finally { startupBusy = false; startup.Enabled = true; }
         };
         menu.Items.Add(startup);
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add(new ToolStripMenuItem("Проверить подключение", null, delegate { OpenDiagnostics(); }) { Tag = MenuIcon.Diagnostics });
-        menu.Items.Add(new ToolStripMenuItem("Помощь", null, delegate { OpenUsageGuide(); }) { Tag = MenuIcon.Help });
+        menu.Items.Add(new ToolStripMenuItem("Перевірити підключення", null, delegate { OpenDiagnostics(); }) { Tag = MenuIcon.Diagnostics });
+        menu.Items.Add(new ToolStripMenuItem("Довідка", null, delegate { OpenUsageGuide(); }) { Tag = MenuIcon.Help });
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add(new ToolStripMenuItem("Выход", null, delegate { ExitApplication(); }) { Tag = MenuIcon.Exit });
+        menu.Items.Add(new ToolStripMenuItem("Вихід", null, delegate { ExitApplication(); }) { Tag = MenuIcon.Exit });
         WidgetMenuRenderer.Style(menu, regular);
-        var options = new DashboardButton { Text = "Настройки", Glyph = MenuIcon.Settings, Size = new Size(117, 37),
+        var options = new DashboardButton { Text = "Налаштування", Glyph = MenuIcon.Settings, Size = new Size(136, 37),
             Anchor = AnchorStyles.Left, Margin = Padding.Empty };
         options.Click += delegate { menu.Show(options, new Point(options.Width, options.Height + LogicalToDeviceUnits(6)), ToolStripDropDownDirection.BelowLeft); };
         header.Controls.Add(options, 3, 0);
@@ -365,7 +382,7 @@ sealed class BatteryWindow : Form
     {
         scanning = true;
         refresh.Enabled = false;
-        status.Text = "Проверяем устройства…";
+        status.Text = "Перевіряємо пристрої…";
         try
         {
             var scan = await Hardware.Scan();
@@ -374,8 +391,8 @@ sealed class BatteryWindow : Form
             currentReadings = lastCharge.Merge(scan.Readings, DateTimeOffset.Now);
             AdjustInitialHeight(currentReadings.Count);
             ShowReadings(currentReadings, animate: true);
-            status.Text = scan.StatusMessage == null ? "Обновлено в " + DateTime.Now.ToString("HH:mm") :
-                "Часть устройств не удалось проверить";
+            status.Text = scan.StatusMessage == null ? "Оновлено о " + DateTime.Now.ToString("HH:mm") :
+                "Не всі пристрої перевірено";
             ApplyVisibility();
             ShowLowChargeAlerts();
         }
@@ -383,9 +400,9 @@ sealed class BatteryWindow : Form
         {
             if (exiting) return;
             firstScanCompleted = true;
-            status.Text = "Не удалось обновить заряд";
+            status.Text = "Не вдалося оновити заряд";
             if (currentReadings.Count == 0)
-                ShowReadings(currentReadings, "Не удалось проверить устройства. Нажмите «Обновить».");
+                ShowReadings(currentReadings, "Не вдалося перевірити пристрої. Натисніть «Оновити».");
             else
             {
                 currentReadings = currentReadings.Select(reading => reading.WithoutFreshTelemetry()).ToList();
@@ -508,14 +525,14 @@ sealed class BatteryWindow : Form
     private void SaveSettings()
     {
         try { settings.Save(); }
-        catch (IOException) { status.Text = "Настройки не удалось сохранить"; }
-        catch (UnauthorizedAccessException) { status.Text = "Настройки не удалось сохранить"; }
+        catch (IOException) { status.Text = "Не збережено налаштування"; }
+        catch (UnauthorizedAccessException) { status.Text = "Не збережено налаштування"; }
     }
 
     private void ReportStartupError()
     {
         ShowWindow();
-        status.Text = "Не удалось изменить автозапуск";
+        status.Text = "Не вдалося змінити автозапуск";
     }
 
     private void OpenDiagnostics()
@@ -600,7 +617,7 @@ sealed class BatteryWindow : Form
         var result = PresentedReadings(readings).Where(reading => MatchesSearch(reading, query, originals[reading.Id]))
             .GroupBy(reading => reading.Id, StringComparer.OrdinalIgnoreCase).Select(group => group.First()).ToList();
         UpdateSummary();
-        tips.SetToolTip(refresh, "Обновить заряд (F5)");
+        tips.SetToolTip(refresh, "Оновити заряд (F5)");
 
         var currentTiles = list.Controls.OfType<DeviceTile>().ToDictionary(row => row.DeviceId, StringComparer.OrdinalIgnoreCase);
         var oldEmpty = list.Controls.Cast<Control>().FirstOrDefault(control => !(control is DeviceTile));
@@ -650,9 +667,9 @@ sealed class BatteryWindow : Form
 
     private void UpdateSummary()
     {
-        summary.Text = currentReadings.Count > 0 ? "Подключено " + currentReadings.Count + "   ·   Для панели выбрано " +
-            currentReadings.Count(IsShownInWidget) : firstScanCompleted ? "" : "Ищем устройства…";
-        tips.SetToolTip(summary, "Включайте показ нужных устройств переключателями в списке");
+        summary.Text = currentReadings.Count > 0 ? "Підключено " + currentReadings.Count + "   ·   На панелі " +
+            currentReadings.Count(IsShownInWidget) : firstScanCompleted ? "" : "Шукаємо пристрої…";
+        tips.SetToolTip(summary, "Перемикачі в списку визначають, які пристрої видно на панелі завдань");
     }
 
     private Control CreateEmptyCard(bool noDevices)
@@ -663,15 +680,15 @@ sealed class BatteryWindow : Form
         card.RowStyles.Add(new RowStyle(SizeType.Absolute, LogicalToDeviceUnits(24)));
         card.RowStyles.Add(new RowStyle(SizeType.Absolute, LogicalToDeviceUnits(noDevices ? 48 : 33)));
         card.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        card.Controls.Add(new Label { Text = noDevices ? (firstScanCompleted ? "Подключите устройство" : "Ищем ваши устройства") : "Совпадений нет",
+        card.Controls.Add(new Label { Text = noDevices ? (firstScanCompleted ? "Підключіть пристрій" : "Шукаємо пристрої") : "Збігів немає",
             Font = deviceFont, ForeColor = Primary, Dock = DockStyle.Fill, Margin = Padding.Empty }, 0, 0);
         card.Controls.Add(new Label { Text = noDevices ? (firstScanCompleted ? emptyMessage :
-            "Проверяем, какие устройства подключены. Их заряд появится здесь и на панели задач.") :
-            "Проверьте название или очистите поиск.",
+            "Перевіряємо, які пристрої підключено. Їхній заряд з’явиться тут і на панелі завдань.") :
+            "Перевірте назву або очистьте пошук.",
             ForeColor = Secondary, Dock = DockStyle.Fill, Margin = Padding.Empty, AutoEllipsis = true }, 0, 1);
         var action = new DashboardButton
         {
-            Text = noDevices ? "Как подключить" : "Очистить поиск", Glyph = noDevices ? (MenuIcon?)MenuIcon.Help : null,
+            Text = noDevices ? "Як підключити" : "Очистити пошук", Glyph = noDevices ? (MenuIcon?)MenuIcon.Help : null,
             Margin = Padding.Empty, Size = LogicalToDeviceUnits(new Size(166, 34)), Anchor = AnchorStyles.Left
         };
         action.Click += delegate

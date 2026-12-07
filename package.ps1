@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [string]$OutputDirectory = (Join-Path $PSScriptRoot 'dist'),
     [switch]$WithoutBackends
@@ -9,7 +9,7 @@ $ErrorActionPreference = 'Stop'
 function Copy-PackageFile([string]$RelativePath) {
     $source = Join-Path $PSScriptRoot $RelativePath
     if (-not (Test-Path -LiteralPath $source -PathType Leaf)) {
-        throw "Missing package file: $RelativePath"
+        throw "У комплекті бракує файла $RelativePath."
     }
     $destination = Join-Path $content $RelativePath
     New-Item -Path (Split-Path -Parent $destination) -ItemType Directory -Force | Out-Null
@@ -20,7 +20,7 @@ function Assert-BackendHash([string]$Executable, [string]$BackendSource) {
     $source = Get-Content -LiteralPath (Join-Path $PSScriptRoot $BackendSource) -Raw
     $expected = [regex]::Match($source, 'const string Sha256 = "([A-Fa-f0-9]{64})"').Groups[1].Value
     $actual = (Get-FileHash -LiteralPath (Join-Path $content $Executable) -Algorithm SHA256).Hash
-    if ($actual -ne $expected) { throw "Checksum mismatch for $Executable" }
+    if ($actual -ne $expected) { throw "Контрольна сума файла $Executable не збігається." }
 }
 
 function Publish-Artifact([string]$Staged, [string]$Destination) {
@@ -56,6 +56,7 @@ try {
         foreach ($file in @(
             'ThirdParty\BatteryTray\BatteryTray.exe',
             'ThirdParty\BatteryTray\LICENSE',
+            'ThirdParty\BatteryTray\THIRD_PARTY_LICENSES.md',
             'ThirdParty\BatteryTray\THIRD_PARTY_NOTICES.md',
             'ThirdParty\HeadsetControl\headsetcontrol-windows-x86_64.exe',
             'ThirdParty\HeadsetControl\LICENSE',
@@ -83,17 +84,17 @@ try {
     $stagedFiles = @(Get-ChildItem -LiteralPath $content -Recurse -File)
     $packed = [IO.Compression.ZipFile]::OpenRead($archive)
     try {
-        if ($packed.Entries.Count -ne $stagedFiles.Count) { throw 'Archive file count mismatch.' }
+        if ($packed.Entries.Count -ne $stagedFiles.Count) { throw 'Кількість файлів в архіві не збігається.' }
         foreach ($file in $stagedFiles) {
             $relative = $file.FullName.Substring($content.Length + 1)
             $entry = $packed.GetEntry($relative.Replace('\', '/'))
             if ($null -eq $entry) { $entry = $packed.GetEntry($relative) }
-            if ($null -eq $entry -or $entry.Length -ne $file.Length) { throw "Archive entry mismatch: $relative" }
+            if ($null -eq $entry -or $entry.Length -ne $file.Length) { throw "Файл $relative відсутній або має інший розмір в архіві." }
             $stream = $entry.Open()
             try {
                 if ((Get-FileHash -InputStream $stream -Algorithm SHA256).Hash -ne
                     (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash) {
-                    throw "Archive checksum mismatch: $relative"
+                    throw "Контрольна сума файла $relative в архіві не збігається."
                 }
             } finally { $stream.Dispose() }
         }

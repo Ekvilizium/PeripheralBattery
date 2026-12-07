@@ -18,7 +18,7 @@ static partial class Native
     internal static List<string> ReadG321Diagnostics()
     {
         if (Interlocked.CompareExchange(ref g321DiagnosticRunning, 1, 0) != 0)
-            return G321DiagnosticMessage("Проверка приёмника уже запущена");
+            return G321DiagnosticMessage("Перевірка приймача вже триває");
         using (var deadline = new CancellationTokenSource(G321DiagnosticTimeoutMs))
         {
             var token = deadline.Token;
@@ -31,11 +31,11 @@ static partial class Native
             {
                 if (work.Wait(G321DiagnosticTimeoutMs)) return work.GetAwaiter().GetResult();
                 deadline.Cancel();
-                return G321DiagnosticMessage("Windows не завершила проверку приёмника за 6 секунд");
+                return G321DiagnosticMessage("Windows не завершила перевірку приймача за 6 секунд");
             }
             catch (AggregateException)
             {
-                return G321DiagnosticMessage("Не удалось завершить проверку приёмника в Windows");
+                return G321DiagnosticMessage("Не вдалося завершити перевірку приймача у Windows");
             }
         }
     }
@@ -48,9 +48,9 @@ static partial class Native
     private static List<string> ReadG321DiagnosticSnapshot(CancellationToken token)
     {
         int roots = PresentUsbRoots(false).Count(root => root.ProductCode == G321Product);
-        var lines = G321DiagnosticMessage("USB‑приёмников G321 в Windows · " + roots);
+        var lines = G321DiagnosticMessage(BatteryDiagnosticsPresentation.G321ReceiverCountLabel + " · " + roots);
         var paths = FindG321DiagnosticCollections(token, lines);
-        lines.Add("Найдено HID‑коллекций приёмника · " + paths.Count);
+        lines.Add(BatteryDiagnosticsPresentation.G321InterfaceCountLabel + " · " + paths.Count);
         if (paths.Count == 0) return lines;
 
         int remaining = G321DiagnosticAttemptLimit;
@@ -67,12 +67,12 @@ static partial class Native
                 continue;
             }
 
-            string metadata = string.Format("{0} · HID {1:X4}/{2:X4} · Feature {3} · Input {4}",
+            string metadata = string.Format("{0} · HID {1:X4}/{2:X4} · функціональний звіт {3} · вхідний звіт {4}",
                 label, caps.UsagePage, caps.Usage, caps.FeatureLength, caps.InputLength);
             if (!IsG321ControlInterface(path) || !IsG321BatteryCollection(
                 caps.UsagePage, caps.Usage, caps.FeatureLength, caps.InputLength))
             {
-                lines.Add(metadata + " · без запроса");
+                lines.Add(metadata + " · без запиту");
                 continue;
             }
 
@@ -83,7 +83,7 @@ static partial class Native
                 ReadG321Level(path, caps, out status);
                 lines.Add(metadata + " · " + status);
             }
-            else lines.Add(metadata + " · достигнут предел запросов");
+            else lines.Add(metadata + " · вичерпано ліміт запитів");
         }
         return lines;
     }
@@ -104,7 +104,7 @@ static partial class Native
         var set = SetupDiGetClassDevsW(ref hid, null, IntPtr.Zero, 0x12);
         if (set == new IntPtr(-1))
         {
-            lines.Add("Windows не открыла список HID · код " + Marshal.GetLastWin32Error());
+            lines.Add(BatteryDiagnosticsPresentation.G321HidErrorPrefix + " · код " + Marshal.GetLastWin32Error());
             return paths;
         }
         try

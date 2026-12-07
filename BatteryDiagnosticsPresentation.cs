@@ -43,12 +43,17 @@ sealed class DiagnosticPage
 static class BatteryDiagnosticsPresentation
 {
     private const string Divider = " · ";
-    private static readonly Regex G321Percent = new Regex(@"передал заряд\s+((?:100|\d{1,2})\s*%)", RegexOptions.CultureInvariant);
+    internal const string G321ReceiverCountLabel = "USB‑приймачі G321 у Windows";
+    internal const string G321InterfaceCountLabel = "Знайдено HID‑колекцій приймача";
+    internal const string G321HidErrorPrefix = "Не вдалося відкрити список HID у Windows";
+    internal const string G321ChargePhrase = "передав заряд";
+    internal const string G321AcceptedPhrase = "прийняв запит";
+    private static readonly Regex G321Percent = new Regex(Regex.Escape(G321ChargePhrase) + @"\s+((?:100|\d{1,2})\s*%)", RegexOptions.CultureInvariant);
 
     public static DiagnosticPage Overview(IList<Reading> devices)
     {
         var items = devices.Select(device => new DiagnosticItem(device.Name, device.ConnectionLabel,
-            device.Level.HasValue ? (device.IsStale ? "Было " : "") + device.PercentText : "Заряд неизвестен",
+            device.Level.HasValue ? (device.IsStale ? "Було " : "") + device.PercentText : "Заряд невідомий",
             device.Level.HasValue && !device.IsStale ? DiagnosticTone.Good : DiagnosticTone.Attention,
             IsG321Receiver(device.ProductCode))).ToList();
         var report = devices.Select(device =>
@@ -56,9 +61,9 @@ static class BatteryDiagnosticsPresentation
             var parts = new List<string> { device.Name, device.Connection };
             if (device.ProductCode != null) parts.Add("VID:PID " + device.ProductCode);
             if (device.Level.HasValue) parts.Add(device.PercentText);
-            if (device.IsStale && device.SampledAt.HasValue) parts.Add("Последний замер " + device.SampleTime);
-            if (device.Charging == true) parts.Add("Заряжается");
-            if (device.UsbPowered) parts.Add("Питание от USB");
+            if (device.IsStale && device.SampledAt.HasValue) parts.Add("Останнє вимірювання " + device.SampleTime);
+            if (device.Charging == true) parts.Add("Заряджається");
+            if (device.UsbPowered) parts.Add("Живлення від USB");
             if ((!device.Level.HasValue || device.IsStale) && !string.IsNullOrWhiteSpace(device.Status)) parts.Add(device.Status);
             return string.Join(Divider, parts);
         }).ToList();
@@ -68,14 +73,14 @@ static class BatteryDiagnosticsPresentation
     private static DiagnosticPage OverviewPage(IList<DiagnosticItem> items, IList<string> report)
     {
         if (items.Count == 0)
-            return new DiagnosticPage("Устройства пока не найдены", "",
-                "Включите периферию и нажмите «Обновить». Приёмники можно найти в разделе «USB-устройства».",
-                DiagnosticTone.Attention, items, EmptyReport(report, "Устройства не найдены."));
+            return new DiagnosticPage("Пристрої поки не знайдено", "",
+                "Увімкніть пристрої й натисніть «Оновити». Приймачі можна знайти у вкладці «USB‑пристрої».",
+                DiagnosticTone.Attention, items, EmptyReport(report, "Пристрої не знайдено."));
 
         int ready = items.Count(item => item.Tone == DiagnosticTone.Good);
-        string title = ready == 0 ? "Заряд пока неизвестен" : "Заряд получен для " + ready + " из " + items.Count;
+        string title = ready == 0 ? "Заряд поки невідомий" : "Заряд відомий для " + ready + " із " + items.Count;
         return new DiagnosticPage(title, "",
-            ready < items.Count ? "Включите устройства и обновите показания." : "",
+            ready < items.Count ? "Увімкніть пристрої й оновіть показання." : "",
             ready < items.Count ? DiagnosticTone.Attention : DiagnosticTone.Good, items, report);
     }
 
@@ -86,11 +91,11 @@ static class BatteryDiagnosticsPresentation
             var split = line.IndexOf(Divider, StringComparison.Ordinal);
             var name = split < 0 ? line : line.Substring(split + Divider.Length);
             bool headsetReceiver = split >= 0 && IsG321Receiver(line.Substring(0, split));
-            return new DiagnosticItem(name, headsetReceiver ? "Приёмник Logitech G321" : "", "", canCheckReceiver: headsetReceiver);
+            return new DiagnosticItem(name, headsetReceiver ? "Приймач Logitech G321" : "", "", canCheckReceiver: headsetReceiver);
         }).ToList();
-        return new DiagnosticPage(items.Count == 0 ? "USB-устройства не обнаружены" : "USB-устройства в Windows", "",
-            "Если приёмника нет в списке, подключите его к другому USB-порту и нажмите «Обновить».",
-            items.Count == 0 ? DiagnosticTone.Attention : DiagnosticTone.Good, items, EmptyReport(report, "USB-устройства не найдены."));
+        return new DiagnosticPage(items.Count == 0 ? "USB‑пристрої не знайдено" : "USB‑пристрої у Windows", "",
+            "Якщо приймача немає у списку, підключіть його до іншого USB‑порту й натисніть «Оновити».",
+            items.Count == 0 ? DiagnosticTone.Attention : DiagnosticTone.Good, items, EmptyReport(report, "USB‑пристрої не знайдено."));
     }
 
     private static bool IsG321Receiver(string productCode)
@@ -100,38 +105,38 @@ static class BatteryDiagnosticsPresentation
 
     public static DiagnosticPage G321(IList<string> report)
     {
-        int? receivers = Count(report, "USB‑приёмников G321 в Windows"), interfaces = Count(report, "Найдено HID‑коллекций приёмника");
+        int? receivers = Count(report, G321ReceiverCountLabel), interfaces = Count(report, G321InterfaceCountLabel);
         bool receiverFound = receivers > 0 || interfaces > 0;
         var sample = G321Percent.Match(string.Join(Environment.NewLine, report));
         if (sample.Success)
-            return new DiagnosticPage("Заряд гарнитуры получен", receivers > 1 ?
-                "Один из приёмников Logitech G321 передал заряд " + sample.Groups[1].Value + "." :
-                "Logitech G321 передала " + sample.Groups[1].Value + " через USB-приёмник.", "",
-                DiagnosticTone.Good, new[] { new DiagnosticItem("USB-приёмник LIGHTSPEED", "", "Найден", DiagnosticTone.Good),
-                    new DiagnosticItem("Гарнитура", "", "Есть ответ", DiagnosticTone.Good) }, report);
+            return new DiagnosticPage("Отримано дані про заряд гарнітури", receivers > 1 ?
+                "Один із приймачів Logitech G321 повідомив рівень заряду " + sample.Groups[1].Value + "." :
+                "Logitech G321 повідомила рівень заряду " + sample.Groups[1].Value + " через USB‑приймач.", "",
+                DiagnosticTone.Good, new[] { new DiagnosticItem("USB‑приймач LIGHTSPEED", "", "Знайдено", DiagnosticTone.Good),
+                    new DiagnosticItem("Гарнітура", "", "Є відповідь", DiagnosticTone.Good) }, report);
 
         if (receiverFound)
         {
-            bool readable = report.Any(line => line.IndexOf("принял запрос", StringComparison.Ordinal) >= 0);
-            return new DiagnosticPage("Приёмник найден, заряд пока неизвестен",
-                readable ? "Запрос к приёмнику отправлен. Гарнитура пока не передала заряд." :
-                    "Windows видит приёмник. Получить показания гарнитуры не удалось.",
-                "Включите G321, переключите её в режим LIGHTSPEED и нажмите «Повторить».", DiagnosticTone.Attention,
-                new[] { new DiagnosticItem("USB-приёмник LIGHTSPEED", "", "Найден", DiagnosticTone.Good),
-                    new DiagnosticItem("Показания гарнитуры", "", "Недоступны", DiagnosticTone.Attention) }, report);
+            bool readable = report.Any(line => line.IndexOf(G321AcceptedPhrase, StringComparison.Ordinal) >= 0);
+            return new DiagnosticPage("Приймач знайдено, заряд поки невідомий",
+                readable ? "Запит до приймача надіслано. Гарнітура поки не повідомила рівень заряду." :
+                    "Windows розпізнала приймач. Отримати показання гарнітури не вдалося.",
+                "Увімкніть G321, перемкніть її в режим LIGHTSPEED і натисніть «Повторити».", DiagnosticTone.Attention,
+                new[] { new DiagnosticItem("USB‑приймач LIGHTSPEED", "", "Знайдено", DiagnosticTone.Good),
+                    new DiagnosticItem("Показання гарнітури", "", "Недоступні", DiagnosticTone.Attention) }, report);
         }
 
-        if (receivers == 0 && interfaces == 0 && !report.Any(line => line.StartsWith("Windows не открыла список HID", StringComparison.Ordinal)))
-            return new DiagnosticPage("USB-приёмник Logitech G321 не найден",
-                "", "Подключите приёмник LIGHTSPEED и нажмите «Повторить». Для Bluetooth вернитесь в раздел «Состояние».",
+        if (receivers == 0 && interfaces == 0 && !report.Any(line => line.StartsWith(G321HidErrorPrefix, StringComparison.Ordinal)))
+            return new DiagnosticPage("USB‑приймач Logitech G321 не знайдено",
+                "", "Підключіть приймач LIGHTSPEED і натисніть «Повторити». Для Bluetooth поверніться на вкладку «Стан».",
                 DiagnosticTone.Attention, report: report);
 
-        return Failed("Проверка Logitech G321 пока недоступна", report);
+        return Failed("Перевірка Logitech G321 поки недоступна", report);
     }
 
     public static DiagnosticPage Failed(string title, IList<string> report)
     {
-        return new DiagnosticPage(title, "", "Запустите проверку ещё раз.", DiagnosticTone.Attention, report: report);
+        return new DiagnosticPage(title, "", "Запустіть перевірку ще раз.", DiagnosticTone.Attention, report: report);
     }
 
     private static int? Count(IEnumerable<string> lines, string label)

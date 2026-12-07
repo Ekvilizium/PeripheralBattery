@@ -2,6 +2,11 @@
 /PeripheralBattery-Windows*.zip
 /PeripheralBattery-Windows*.sha256
 /PeripheralBattery.next.exe
+*.msix
+*.msixbundle
+*.msixupload
+PeripheralBattery-Store-*.sha256
+PeripheralBattery-Test-*.sha256
 /dist/
 /.package-*/
 /ThirdParty/BatteryTray/BatteryTray.exe

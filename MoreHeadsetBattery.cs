@@ -76,7 +76,7 @@ static partial class Native
                 G435Samples[path] = sample;
             }
             return new Reading("Logitech G435 LIGHTSPEED", "USB · 2,4 ГГц", sample.Level,
-                sample.Level.HasValue ? "Оценка по напряжению" : "Гарнитура не передала заряд",
+                sample.Level.HasValue ? "Орієнтовний заряд за напругою" : "Гарнітура не повідомила рівень заряду",
                 DeviceKind.Headphones, id, G435HoltekProduct, sampledAt: sample.Level.HasValue ? (DateTimeOffset?)sample.SampledAt : null,
                 approximate: sample.Level.HasValue);
         }
@@ -245,7 +245,7 @@ static partial class Native
         }
 
         return new Reading(profile.Name, profile.Wired ? "USB · кабель" : "USB · 2,4 ГГц", level,
-            level.HasValue ? "Заряд получен от гарнитуры" : "Гарнитура не передала заряд",
+            level.HasValue ? "Рівень заряду отримано від гарнітури" : "Гарнітура не повідомила рівень заряду",
             DeviceKind.Headphones, id, productCode, charging: charging, usbPowered: profile.Wired);
     }
 

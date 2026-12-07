@@ -14,7 +14,7 @@ sealed class UsageGuideWindow : Form
     public UsageGuideWindow()
     {
         bool contrast = SystemInformation.HighContrast;
-        Text = "Помощь";
+        Text = "Довідка";
         ShowInTaskbar = false;
         ShowIcon = false;
         StartPosition = FormStartPosition.CenterParent;
@@ -44,7 +44,7 @@ sealed class UsageGuideWindow : Form
         header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         header.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         header.Controls.Add(IconBadge(MenuIcon.Help, 40), 0, 0);
-        header.Controls.Add(new Label { Text = "Как пользоваться", Font = heading, Dock = DockStyle.Fill,
+        header.Controls.Add(new Label { Text = "Як користуватися", Font = heading, Dock = DockStyle.Fill,
             Margin = Padding.Empty, TextAlign = ContentAlignment.MiddleLeft }, 1, 0);
         layout.Controls.Add(header, 0, 0);
 
@@ -52,16 +52,16 @@ sealed class UsageGuideWindow : Form
             Margin = Padding.Empty, Padding = new Padding(12, 2, 12, 2) };
         steps.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         for (int i = 0; i < 3; i++) steps.RowStyles.Add(new RowStyle(SizeType.Percent, 100 / 3f));
-        steps.Controls.Add(Step(MenuIcon.Devices, "Подключите устройство",
-            "Включите устройство и подключите его по Bluetooth или через USB‑приёмник.", false), 0, 0);
-        steps.Controls.Add(Step(MenuIcon.Visibility, "Выберите, что показывать",
-            "Включите показ на карточке устройства. Меню ⋯ открывает настройки имени и напоминаний.", true), 0, 1);
-        steps.Controls.Add(Step(MenuIcon.Diagnostics, "Если процента нет",
-            "Разбудите устройство и нажмите «Обновить». Если заряд не появился, проверьте подключение.", true), 0, 2);
+        steps.Controls.Add(Step(MenuIcon.Devices, "Підключіть пристрій",
+            "Увімкніть пристрій і підключіть його через Bluetooth або USB‑приймач.", false), 0, 0);
+        steps.Controls.Add(Step(MenuIcon.Visibility, "Виберіть, що показувати",
+            "Увімкніть показ на картці пристрою. У меню ⋯ можна змінити назву й нагадування.", true), 0, 1);
+        steps.Controls.Add(Step(MenuIcon.Diagnostics, "Якщо заряд не відображається",
+            "Виведіть пристрій зі сну й натисніть «Оновити». Якщо заряд не з’явився, перевірте підключення.", true), 0, 2);
         layout.Controls.Add(steps, 0, 1);
         layout.Controls.Add(new Label
         {
-            Text = "Крестик скрывает главное окно. Кнопка «Выход» убирает виджет.",
+            Text = "Хрестик приховує головне вікно. Кнопка «Вихід» прибирає віджет.",
             ForeColor = muted, Font = small, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft,
             Margin = new Padding(2, 0, 0, 0)
         }, 0, 2);
@@ -71,11 +71,11 @@ sealed class UsageGuideWindow : Form
         footer.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 212));
         footer.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 95));
         footer.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        var diagnose = new DashboardButton { Text = "Проверить подключение", Glyph = MenuIcon.Diagnostics, DialogResult = DialogResult.Retry,
+        var diagnose = new DashboardButton { Text = "Перевірити підключення", Glyph = MenuIcon.Diagnostics, DialogResult = DialogResult.Retry,
             Dock = DockStyle.Fill, Margin = new Padding(0, 0, 8, 1) };
-        var close = new DashboardButton { Text = "Закрыть", Prominent = true, DialogResult = DialogResult.Cancel,
+        var close = new DashboardButton { Text = "Закрити", Prominent = true, DialogResult = DialogResult.Cancel,
             Dock = DockStyle.Fill, Margin = new Padding(0, 0, 0, 1) };
-        footer.Controls.Add(new Label { Text = "Версия " + typeof(Program).Assembly.GetName().Version.ToString(3),
+        footer.Controls.Add(new Label { Text = "Версія " + typeof(Program).Assembly.GetName().Version.ToString(3),
             Dock = DockStyle.Fill, ForeColor = muted, Font = small, Margin = Padding.Empty,
             TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true }, 0, 0);
         footer.Controls.Add(diagnose, 1, 0);

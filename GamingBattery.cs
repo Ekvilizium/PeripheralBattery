@@ -40,8 +40,8 @@ static class GamingBattery
                         }
                     }
                     // Include other controllers when checking whether a model is unique.
-                    readings.Add(new Reading(string.IsNullOrWhiteSpace(name) ? "Игровой контроллер" : name,
-                        "Windows · контроллер", level, "Контроллер не передал процент заряда", DeviceKind.Gamepad,
+                    readings.Add(new Reading(string.IsNullOrWhiteSpace(name) ? "Ігровий контролер" : name,
+                        "Windows · контролер", level, "Контролер не повідомив рівень заряду", DeviceKind.Gamepad,
                         "game:" + id, productCode, charging: charging));
                 }
                 catch (COMException) { }

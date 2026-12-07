@@ -21,24 +21,24 @@ sealed class DeviceOrderWindow : SettingsDialog
         public bool Notify;
         public int AlertAt;
         public string DisplayName { get { return string.IsNullOrWhiteSpace(Alias) ? Device.Name : Alias; } }
-        public string Status { get { return VisibleOnTaskbar ? Device.ConnectionLabel : Device.ConnectionLabel + " · скрыто"; } }
+        public string Status { get { return VisibleOnTaskbar ? Device.ConnectionLabel : Device.ConnectionLabel + " · приховано"; } }
         public override string ToString() { return DisplayName + " · " + Status; }
     }
 
     private readonly ListBox devices = new ListBox { Dock = DockStyle.Fill, IntegralHeight = false, Margin = Padding.Empty };
     private readonly TextBox alias = new TextBox { Anchor = AnchorStyles.Left | AnchorStyles.Right, MaxLength = 60, Margin = Padding.Empty,
-        AccessibleName = "Имя на панели", AccessibleDescription = "Пустое поле возвращает название устройства." };
+        AccessibleName = "Назва на панелі", AccessibleDescription = "Порожнє поле повертає початкову назву пристрою." };
     private readonly TextBox alertAt = new TextBox { Anchor = AnchorStyles.Left | AnchorStyles.Right, MaxLength = 6, Margin = Padding.Empty,
-        TextAlign = HorizontalAlignment.Right, AccessibleName = "Порог уведомления в процентах" };
+        TextAlign = HorizontalAlignment.Right, AccessibleName = "Поріг нагадування у відсотках" };
     private readonly Label deviceName;
     private readonly Label deviceConnection;
-    private readonly DashboardButton earlier = new DashboardButton { Text = "↑", AccessibleName = "Переместить устройство выше", Dock = DockStyle.Fill };
-    private readonly DashboardButton later = new DashboardButton { Text = "↓", AccessibleName = "Переместить устройство ниже", Dock = DockStyle.Fill };
-    private readonly DashboardButton resetAlias = new DashboardButton { Text = "Сбросить", AccessibleName = "Вернуть исходное имя", Quiet = true, Dock = DockStyle.Fill };
-    private readonly DashboardButton decrease = new DashboardButton { Text = "−", AccessibleName = "Уменьшить порог на один процент", Quiet = true, Dock = DockStyle.Fill };
-    private readonly DashboardButton increase = new DashboardButton { Text = "+", AccessibleName = "Увеличить порог на один процент", Quiet = true, Dock = DockStyle.Fill };
-    private readonly CheckBox showOnTaskbar = new SettingsSwitch { Text = "Показывать на панели задач", Dock = DockStyle.Fill, Margin = Padding.Empty };
-    private readonly CheckBox notify = new SettingsSwitch { Text = "Напоминать о низком заряде", Dock = DockStyle.Fill, Margin = Padding.Empty };
+    private readonly DashboardButton earlier = new DashboardButton { Text = "↑", AccessibleName = "Перемістити пристрій вище", Dock = DockStyle.Fill };
+    private readonly DashboardButton later = new DashboardButton { Text = "↓", AccessibleName = "Перемістити пристрій нижче", Dock = DockStyle.Fill };
+    private readonly DashboardButton resetAlias = new DashboardButton { Text = "Скинути", AccessibleName = "Повернути початкову назву", Quiet = true, Dock = DockStyle.Fill };
+    private readonly DashboardButton decrease = new DashboardButton { Text = "−", AccessibleName = "Зменшити поріг на один відсотковий пункт", Quiet = true, Dock = DockStyle.Fill };
+    private readonly DashboardButton increase = new DashboardButton { Text = "+", AccessibleName = "Збільшити поріг на один відсотковий пункт", Quiet = true, Dock = DockStyle.Fill };
+    private readonly CheckBox showOnTaskbar = new SettingsSwitch { Text = "Показувати на панелі завдань", Dock = DockStyle.Fill, Margin = Padding.Empty };
+    private readonly CheckBox notify = new SettingsSwitch { Text = "Нагадувати про низький заряд", Dock = DockStyle.Fill, Margin = Padding.Empty };
     private readonly DashboardCard editor = new DashboardCard { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 10,
         Margin = Padding.Empty, CornerRadius = 16 };
     private readonly TableLayoutPanel nameLine = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty };
@@ -48,7 +48,7 @@ sealed class DeviceOrderWindow : SettingsDialog
     private int hintedRow = -1;
 
     public DeviceOrderWindow(IEnumerable<Reading> readings, WidgetSettings settings, string deviceId = null)
-        : base("Настройка устройств", new Size(718, 352), new Size(644, 344))
+        : base("Налаштування пристроїв", new Size(718, 352), new Size(644, 344))
     {
         deviceName = Caption("", Heading);
         deviceConnection = Caption("", Font, Secondary);
@@ -130,11 +130,11 @@ sealed class DeviceOrderWindow : SettingsDialog
         heading.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 36));
         heading.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 32));
         heading.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        heading.Controls.Add(Caption("Устройства", Strong), 0, 0);
+        heading.Controls.Add(Caption("Пристрої", Strong), 0, 0);
         earlier.Margin = new Padding(0, 3, 4, 3);
         later.Margin = new Padding(0, 3, 0, 3);
-        Hints.SetToolTip(earlier, "Выше в списке и на панели (Ctrl+↑)");
-        Hints.SetToolTip(later, "Ниже в списке и на панели (Ctrl+↓)");
+        Hints.SetToolTip(earlier, "Вище у списку й на панелі (Ctrl+↑)");
+        Hints.SetToolTip(later, "Нижче у списку й на панелі (Ctrl+↓)");
         heading.Controls.Add(earlier, 1, 0);
         heading.Controls.Add(later, 2, 0);
         panel.Controls.Add(heading, 0, 0);
@@ -142,8 +142,8 @@ sealed class DeviceOrderWindow : SettingsDialog
         devices.ForeColor = ForeColor;
         devices.BorderStyle = Dark ? BorderStyle.None : BorderStyle.FixedSingle;
         devices.DrawMode = DrawMode.OwnerDrawFixed;
-        devices.AccessibleName = "Устройства в порядке показа на панели";
-        devices.AccessibleDescription = "Нажмите Ctrl и стрелку вверх или вниз, чтобы переместить выбранное устройство.";
+        devices.AccessibleName = "Пристрої в порядку показу на панелі";
+        devices.AccessibleDescription = "Натисніть Ctrl і стрілку вгору або вниз, щоб перемістити вибраний пристрій.";
         devices.DrawItem += DrawDevice;
         devices.MouseMove += delegate(object sender, MouseEventArgs e) { ShowDeviceHint(devices.IndexFromPoint(e.Location)); };
         devices.MouseLeave += delegate { ShowDeviceHint(-1); };
@@ -164,7 +164,7 @@ sealed class DeviceOrderWindow : SettingsDialog
         deviceConnection.TextAlign = ContentAlignment.TopLeft;
         editor.Controls.Add(deviceConnection, 0, 1);
 
-        editor.Controls.Add(Caption("Имя на панели", Strong), 0, 2);
+        editor.Controls.Add(Caption("Назва на панелі", Strong), 0, 2);
         nameLine.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         nameLine.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 0));
         nameLine.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
@@ -187,7 +187,7 @@ sealed class DeviceOrderWindow : SettingsDialog
         alertLine.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         alertLine.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 128));
         alertLine.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        alertLine.Controls.Add(Caption("Порог напоминания", Font, Secondary), 0, 0);
+        alertLine.Controls.Add(Caption("Поріг нагадування", Font, Secondary), 0, 0);
         var threshold = CreateCard(4, 1, new Padding(2, 0, 2, 0));
         threshold.CornerRadius = 9;
         threshold.BackColor = BackColor;
@@ -317,7 +317,7 @@ sealed class DeviceOrderWindow : SettingsDialog
         alias.Enabled = entry != null;
         showOnTaskbar.Enabled = entry != null;
         notify.Enabled = entry != null;
-        deviceName.Text = entry == null ? "Устройство не выбрано" : entry.Device.Name;
+        deviceName.Text = entry == null ? "Пристрій не вибрано" : entry.Device.Name;
         deviceConnection.Text = entry == null ? "" : entry.Device.ConnectionLabel;
         Hints.SetToolTip(deviceName, entry == null ? "" : entry.Device.Name);
         earlier.Enabled = devices.SelectedIndex > 0;

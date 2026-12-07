@@ -155,7 +155,7 @@ static class HeadsetControlBackend
         bool charging = batteryStatus == "BATTERY_CHARGING";
         if (string.IsNullOrWhiteSpace(name) || (!charging && (batteryStatus != "BATTERY_AVAILABLE" || !charge.HasValue)))
             return null;
-        return new Reading(name, "USB", charge, charging ? "Заряжается" : "Заряд получен", DeviceKind.Headphones,
+        return new Reading(name, "USB", charge, charging ? "Заряджається" : "Рівень заряду отримано", DeviceKind.Headphones,
             id, productCode, charging: charging ? (bool?)true : null);
     }
 

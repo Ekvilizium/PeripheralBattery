@@ -125,8 +125,8 @@ static partial class Native
         }
 
         return new Reading(name, profile.Wired ? "USB · кабель" : "USB · 2,4 ГГц", level,
-            level.HasValue ? "Заряд получен" : charging == true ? "Заряжается" :
-                asleep ? "Устройство спит или выключено" : "Устройство не передало заряд",
+            level.HasValue ? "Рівень заряду отримано" : charging == true ? "Заряджається" :
+                asleep ? "Пристрій у режимі сну або вимкнено" : "Пристрій не повідомив рівень заряду",
             kind, id, productCode, charging: charging, usbPowered: usbPowered);
     }
 

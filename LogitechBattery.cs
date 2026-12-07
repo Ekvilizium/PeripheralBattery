@@ -174,9 +174,9 @@ static partial class Native
         var info = infoFeature == 0 ? null : await channel.Request(slot, infoFeature, 0).ConfigureAwait(false);
         var identity = wired ? receiver.Id : LogitechIdentity(receiver.Id, slot, name, info);
         var label = name ?? (superstrike ? "Logitech G PRO X3 SUPERSTRIKE" :
-            "Устройство Logitech (" + slot.ToString(CultureInfo.InvariantCulture) + ")");
+            "Пристрій Logitech (" + slot.ToString(CultureInfo.InvariantCulture) + ")");
         return new Reading(label, LogitechConnection(receiver.Product), sample == null ? null : sample.Level,
-            sample == null ? "Устройство не передало заряд" : sample.Status, kind, identity, receiver.Product,
+            sample == null ? "Пристрій не повідомив рівень заряду" : sample.Status, kind, identity, receiver.Product,
             charging: sample == null ? null : sample.Charging, usbPowered: wired);
     }
 
@@ -217,7 +217,7 @@ static partial class Native
         return new LogitechCharge
         {
             Charging = unifiedSample == null ? null : unifiedSample.Charging,
-            Status = "Батарея " + millivolts.Value + " мВ"
+            Status = "Акумулятор " + millivolts.Value + " мВ"
         };
     }
 
@@ -237,7 +237,7 @@ static partial class Native
 
     internal static LogitechCharge DecodeLogitechCharge(byte[] caps, byte[] state, bool unified)
     {
-        var result = new LogitechCharge { Status = "Нет точного процента" };
+        var result = new LogitechCharge { Status = "Точний рівень заряду невідомий" };
         if (state == null || state.Length < 3) return result;
         byte power = state[2];
         if (unified)
@@ -248,17 +248,17 @@ static partial class Native
                 result.Level = state[0];
             if (power <= 4) result.Charging = power == 1 || power == 2;
             byte band = (byte)(state[1] & 0x0F);
-            if (band == 1) result.Status = "Критический заряд";
-            if (band == 2) result.Status = "Низкий заряд";
-            if (band == 4) result.Status = "Заряд достаточный";
-            if (band == 8) result.Status = "Батарея полная";
+            if (band == 1) result.Status = "Критичний рівень заряду";
+            if (band == 2) result.Status = "Низький заряд";
+            if (band == 4) result.Status = "Достатній заряд";
+            if (band == 8) result.Status = "Повністю заряджено";
         }
         else
         {
             if (caps != null && caps.Length >= 2 && caps[0] >= 10 && (caps[1] & 0x02) != 0 &&
                 state[0] > 0 && state[0] <= 100) result.Level = state[0];
             if (power <= 7) result.Charging = power == 1 || power == 2 || power == 4;
-            if (power == 3) result.Status = "Батарея полная";
+            if (power == 3) result.Status = "Повністю заряджено";
         }
         if (result.Level.HasValue) result.Status = "HID++";
         return result;

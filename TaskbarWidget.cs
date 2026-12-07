@@ -30,10 +30,10 @@ sealed class TaskbarWidget : Form
     public TaskbarWidget(Action openDetails)
     {
         this.openDetails = openDetails;
-        Text = "Заряд устройств · панель задач";
-        AccessibleName = "Заряд устройств";
+        Text = "Заряд пристроїв · панель завдань";
+        AccessibleName = "Заряд пристроїв";
         AccessibleRole = AccessibleRole.PushButton;
-        AccessibleDefaultActionDescription = "Открыть список устройств";
+        AccessibleDefaultActionDescription = "Відкрити список пристроїв";
         FormBorderStyle = FormBorderStyle.None;
         ShowInTaskbar = false;
         StartPosition = FormStartPosition.Manual;
@@ -128,24 +128,24 @@ sealed class TaskbarWidget : Form
         {
             var reading = snapshot[cell];
             var lines = new List<string> { reading.Name, reading.ConnectionLabel, ChargeDescription(reading) };
-            if (!reading.IsStale && reading.SampledAt.HasValue) lines.Add("Обновлено " + reading.SampleTime);
+            if (!reading.IsStale && reading.SampledAt.HasValue) lines.Add("Оновлено " + reading.SampleTime);
             return string.Join(Environment.NewLine, lines);
         }
         int hidden = snapshot.Length - shown;
-        if (hidden <= 0) return "Открыть список устройств";
+        if (hidden <= 0) return "Відкрити список пристроїв";
         var preview = snapshot.Skip(shown).Take(5)
             .Select(reading => reading.Name + " · " + ChargeDescription(reading));
-        return string.Join(Environment.NewLine, new[] { "Устройств вне виджета: " + hidden }.Concat(preview)
-            .Concat(new[] { "Открыть полный список" }));
+        return string.Join(Environment.NewLine, new[] { "Поза віджетом · " + hidden }.Concat(preview)
+            .Concat(new[] { "Відкрити повний список" }));
     }
 
     private static string ChargeDescription(Reading reading)
     {
-        var power = reading.Charging == true ? "Заряжается" : reading.UsbPowered ? "Питание по кабелю" : null;
-        var charge = reading.Level.HasValue ? reading.PercentText : power ?? "Заряд недоступен";
+        var power = reading.Charging == true ? "Заряджається" : reading.UsbPowered ? "Живлення від кабелю" : null;
+        var charge = reading.Level.HasValue ? reading.PercentText : power ?? "Заряд недоступний";
         if (power != null && reading.Level.HasValue) charge += " · " + power;
         if (reading.IsStale)
-            charge += " · Последний замер" + (reading.SampledAt.HasValue ? " " + reading.SampleTime : "");
+            charge += " · Останнє вимірювання" + (reading.SampledAt.HasValue ? " " + reading.SampleTime : "");
         return charge;
     }
 
@@ -681,7 +681,7 @@ sealed class TaskbarWidget : Form
             get
             {
                 var snapshot = widget.shownReadings;
-                return snapshot.Length == 0 ? "Открыть список устройств" :
+                return snapshot.Length == 0 ? "Відкрити список пристроїв" :
                     string.Join(Environment.NewLine, snapshot.Select(reading => reading.Name + " · " + ChargeDescription(reading)));
             }
         }

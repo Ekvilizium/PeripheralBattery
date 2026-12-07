@@ -3,7 +3,10 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
+using System.Xml.Linq;
+using Windows.UI.Notifications;
 
 sealed class LowBatteryNotice : Form
 {
@@ -14,7 +17,7 @@ sealed class LowBatteryNotice : Form
 
     public LowBatteryNotice(Action openDevices)
     {
-        Text = "Низкий заряд";
+        Text = "Низький заряд";
         FormBorderStyle = FormBorderStyle.None;
         ShowInTaskbar = false;
         TopMost = true;
@@ -28,7 +31,7 @@ sealed class LowBatteryNotice : Form
         badge.Paint += PaintBadge;
         title = new Label { Text = Text, Font = heading, Location = new Point(56, 16), AutoSize = true, Cursor = Cursors.Hand };
         body = new Label { Location = new Point(16, 52), AutoEllipsis = true, UseMnemonic = false, Cursor = Cursors.Hand };
-        var dismiss = new DashboardButton { Text = "×", Quiet = true, AccessibleName = "Закрыть предупреждение", Size = new Size(28, 27),
+        var dismiss = new DashboardButton { Text = "×", Quiet = true, AccessibleName = "Закрити сповіщення", Size = new Size(28, 27),
             Location = new Point(295, 12), Anchor = AnchorStyles.Top | AnchorStyles.Right };
         dismiss.Click += delegate { Hide(); };
         body.Click += delegate { Hide(); openDevices(); };
@@ -57,7 +60,12 @@ sealed class LowBatteryNotice : Form
     {
         if (readings.Count == 0) return;
         var lines = readings.Take(3).Select(reading => reading.Name + " · " + reading.PercentText).ToList();
-        if (readings.Count > 3) lines.Add("Ещё устройств: " + (readings.Count - 3));
+        if (readings.Count > 3) lines.Add("Інші пристрої: " + (readings.Count - 3));
+        if (WindowsCompatibility.HasPackageIdentity)
+        {
+            ShowSystemNotice(lines);
+            return;
+        }
         ApplyPalette();
         body.Text = string.Join(Environment.NewLine, lines);
         body.Size = new Size(ClientSize.Width - 2 * body.Left, lines.Count * Font.Height + LogicalToDeviceUnits(3));
@@ -66,6 +74,26 @@ sealed class LowBatteryNotice : Form
         timeout.Stop();
         if (!Visible) Show();
         timeout.Start();
+    }
+
+    private void ShowSystemNotice(IEnumerable<string> lines)
+    {
+        try
+        {
+            var notifier = ToastNotificationManager.CreateToastNotifier();
+            if (notifier.Setting != NotificationSetting.Enabled) return;
+            var content = new XElement("toast", new XAttribute("activationType", "protocol"),
+                new XAttribute("launch", "peripheralbattery:devices"),
+                new XAttribute("protocolActivationTargetApplicationPfn", Windows.ApplicationModel.Package.Current.Id.FamilyName),
+                new XElement("visual", new XElement("binding", new XAttribute("template", "ToastGeneric"),
+                    new XElement("text", Text), new XElement("text", string.Join(Environment.NewLine, lines)))));
+            var document = new Windows.Data.Xml.Dom.XmlDocument();
+            document.LoadXml(content.ToString(SaveOptions.DisableFormatting));
+            notifier.Show(new ToastNotification(document) { ExpirationTime = DateTimeOffset.Now.AddMinutes(10) });
+        }
+        catch (UnauthorizedAccessException) { }
+        catch (InvalidOperationException) { }
+        catch (COMException) { }
     }
 
     private void ApplyPalette()

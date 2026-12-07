@@ -58,8 +58,8 @@ static partial class Native
             level = EstimateBarracudaPercent(millivolts.Value);
             approximate = level.HasValue;
         }
-        string status = approximate ? "Оценка по напряжению" : level.HasValue ? "Заряд получен от гарнитуры" :
-            events.Charging == true ? "Заряжается · процент недоступен" : "Гарнитура не передала заряд";
+        string status = approximate ? "Орієнтовний заряд за напругою" : level.HasValue ? "Рівень заряду отримано від гарнітури" :
+            events.Charging == true ? "Заряджається · відсоток недоступний" : "Гарнітура не повідомила рівень заряду";
         return new Reading("Razer Barracuda X (2022)", "USB · 2,4 ГГц", level, status, DeviceKind.Headphones,
             id, productCode, charging: events.Charging, approximate: approximate);
     }

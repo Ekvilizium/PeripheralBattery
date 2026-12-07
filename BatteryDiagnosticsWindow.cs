@@ -89,7 +89,7 @@ sealed class BatteryDiagnosticsWindow : Form
         this.refreshDevices = refreshDevices;
         State(Page.Overview).Result = BatteryDiagnosticsPresentation.Overview(devices);
         bool contrast = SystemInformation.HighContrast;
-        Text = "Диагностика устройств";
+        Text = "Діагностика пристроїв";
         StartPosition = FormStartPosition.CenterParent;
         ShowInTaskbar = false;
         ShowIcon = false;
@@ -126,19 +126,19 @@ sealed class BatteryDiagnosticsWindow : Form
         var navigationLeft = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty };
         tabsContainer = Tabs();
         navigationLeft.Controls.Add(tabsContainer);
-        returnButton = new DashboardButton { Text = "Назад к списку", Location = new Point(0, 3), Size = new Size(145, 34),
+        returnButton = new DashboardButton { Text = "Назад до списку", Location = new Point(0, 3), Size = new Size(145, 34),
             Visible = false };
         returnButton.Click += delegate { SelectPage(receiverParent); };
         navigationLeft.Controls.Add(returnButton);
         navigation.Controls.Add(navigationLeft, 0, 0);
-        refresh = new DashboardButton { Text = "Обновить", Glyph = MenuIcon.Refresh, Prominent = true, Dock = DockStyle.Fill,
+        refresh = new DashboardButton { Text = "Оновити", Glyph = MenuIcon.Refresh, Prominent = true, Dock = DockStyle.Fill,
             Margin = new Padding(0, 3, 0, 3) };
         refresh.Click += delegate { Check(selected); };
         navigation.Controls.Add(refresh, 1, 0);
         layout.Controls.Add(navigation, 0, 1);
 
         var body = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty };
-        scroll = new ResultScroll { Dock = DockStyle.Fill, Margin = Padding.Empty, AccessibleName = "Результат проверки" };
+        scroll = new ResultScroll { Dock = DockStyle.Fill, Margin = Padding.Empty, AccessibleName = "Результат перевірки" };
         var paper = new DashboardCard { Dock = DockStyle.Fill, Margin = Padding.Empty, Padding = new Padding(12),
             ColumnCount = 1, RowCount = 1, CornerRadius = 16, Visible = false };
         paper.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
@@ -146,7 +146,7 @@ sealed class BatteryDiagnosticsWindow : Form
         report = new TextBox { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical,
             BorderStyle = SystemInformation.HighContrast ? BorderStyle.FixedSingle : BorderStyle.None, Dock = DockStyle.Fill,
             Margin = Padding.Empty, BackColor = contrast ? SystemColors.Window : paper.BackColor, ForeColor = ForeColor,
-            Font = fixedWidth, AccessibleName = "Технический отчёт о проверке" };
+            Font = fixedWidth, AccessibleName = "Технічний звіт про перевірку" };
         paper.Controls.Add(report, 0, 0);
         body.Controls.Add(scroll);
         body.Controls.Add(paper);
@@ -162,7 +162,7 @@ sealed class BatteryDiagnosticsWindow : Form
         footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         footer.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 85));
         footer.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        details = FooterButton("Показать отчёт");
+        details = FooterButton("Показати звіт");
         details.Click += delegate
         {
             var state = State(selected);
@@ -171,19 +171,19 @@ sealed class BatteryDiagnosticsWindow : Form
             if (state.DetailsOpen) report.Focus();
         };
         footer.Controls.Add(details, 0, 0);
-        copy = FooterButton("Скопировать", MenuIcon.Copy);
-        copy.AccessibleName = "Скопировать отчёт";
+        copy = FooterButton("Скопіювати", MenuIcon.Copy);
+        copy.AccessibleName = "Скопіювати звіт";
         copy.Click += delegate
         {
             try
             {
                 Clipboard.SetText(report.Text);
-                SetStatus("Отчёт скопирован");
+                SetStatus("Звіт скопійовано");
             }
-            catch (ExternalException) { SetStatus("Буфер обмена занят. Попробуйте ещё раз."); }
+            catch (ExternalException) { SetStatus("Буфер обміну зайнятий. Спробуйте ще раз."); }
         };
         footer.Controls.Add(copy, 1, 0);
-        var close = FooterButton("Закрыть");
+        var close = FooterButton("Закрити");
         close.Margin = new Padding(0, 0, 0, 1);
         close.DialogResult = DialogResult.Cancel;
         footer.Controls.Add(close, 3, 0);
@@ -211,7 +211,7 @@ sealed class BatteryDiagnosticsWindow : Form
         var choices = new DashboardCard { Dock = DockStyle.Left, Width = 254, Padding = new Padding(3),
             Margin = Padding.Empty, ColumnCount = 2, RowCount = 1, CornerRadius = 13 };
         choices.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        var names = new[] { "Состояние", "USB-устройства" };
+        var names = new[] { "Стан", "USB‑пристрої" };
         for (int i = 0; i < names.Length; i++)
         {
             var page = (Page)i;
@@ -273,13 +273,13 @@ sealed class BatteryDiagnosticsWindow : Form
         }
         catch (Win32Exception error)
         {
-            state.Result = BatteryDiagnosticsPresentation.Failed("Windows не завершила проверку",
-                new[] { "Код ошибки Windows " + error.NativeErrorCode });
+            state.Result = BatteryDiagnosticsPresentation.Failed("Windows не завершила перевірку",
+                new[] { "Код помилки Windows " + error.NativeErrorCode });
         }
         catch (Exception)
         {
-            state.Result = BatteryDiagnosticsPresentation.Failed("Проверка прервалась",
-                new[] { "Не удалось завершить проверку устройств." });
+            state.Result = BatteryDiagnosticsPresentation.Failed("Перевірку перервано",
+                new[] { "Не вдалося завершити перевірку пристроїв." });
         }
         finally
         {
@@ -297,11 +297,11 @@ sealed class BatteryDiagnosticsWindow : Form
         {
             bool active = (Page)i == selected;
             tabs[i].Selected = active;
-            tabs[i].AccessibleDescription = active ? "Открытая вкладка" : "Открыть вкладку";
+            tabs[i].AccessibleDescription = active ? "Відкрита вкладка" : "Відкрити вкладку";
         }
 
         var state = State(selected);
-        refresh.Text = isReceiver ? "Повторить" : "Обновить";
+        refresh.Text = isReceiver ? "Повторити" : "Оновити";
         refresh.Visible = selected != Page.Overview || refreshDevices != null;
         refresh.Enabled = refresh.Visible && !state.Loading;
         details.Enabled = copy.Enabled = !state.Loading && state.Result != null;
@@ -316,16 +316,16 @@ sealed class BatteryDiagnosticsWindow : Form
     private DiagnosticPage PendingPage()
     {
         if (selected == Page.Usb)
-            return new DiagnosticPage("Ищем USB-устройства…", "", "", DiagnosticTone.Neutral);
+            return new DiagnosticPage("Шукаємо USB‑пристрої…", "", "", DiagnosticTone.Neutral);
         if (selected == Page.G321)
-            return new DiagnosticPage("Ждём ответа Logitech G321…", "", "", DiagnosticTone.Neutral);
-        return new DiagnosticPage("Обновляем показания…", "", "", DiagnosticTone.Neutral);
+            return new DiagnosticPage("Чекаємо відповіді від Logitech G321…", "", "", DiagnosticTone.Neutral);
+        return new DiagnosticPage("Оновлюємо показання…", "", "", DiagnosticTone.Neutral);
     }
 
     private void ShowDetails(PageState state)
     {
         bool expanded = details.Enabled && state.DetailsOpen;
-        details.Text = expanded ? "Скрыть отчёт" : "Показать отчёт";
+        details.Text = expanded ? "Приховати звіт" : "Показати звіт";
         scroll.Visible = !expanded;
         report.Parent.Visible = expanded;
     }
@@ -364,7 +364,7 @@ sealed class BatteryDiagnosticsWindow : Form
         int receiverItems = page.Items.Count(item => item.CanCheckReceiver);
         if (receiverItems > 1)
         {
-            var action = new DashboardButton { Text = "Проверить приёмники", AccessibleName = "Проверить приёмники Logitech G321",
+            var action = new DashboardButton { Text = "Перевірити приймачі", AccessibleName = "Перевірити приймачі Logitech G321",
                 Size = new Size(Px(177), Px(34)), Anchor = AnchorStyles.Left, Margin = new Padding(0, Px(8), 0, 0) };
             action.Click += delegate { OpenReceiverCheck(); };
             bannerCopy.Controls.Add(action);
@@ -408,7 +408,7 @@ sealed class BatteryDiagnosticsWindow : Form
                     Margin = new Padding(0, 0, hasCheck ? Px(8) : 0, 0), ForeColor = Ink(item.Tone), Font = strong }, 1, 0);
             if (hasCheck)
             {
-                var check = new DashboardButton { Text = "Проверить", AccessibleName = "Проверить приёмник для «" + item.Name + "»",
+                var check = new DashboardButton { Text = "Перевірити", AccessibleName = "Перевірити приймач для «" + item.Name + "»",
                     Size = new Size(Px(98), Px(32)), Anchor = AnchorStyles.Right, Margin = Padding.Empty };
                 check.Click += delegate { OpenReceiverCheck(); };
                 row.Controls.Add(check, 2, 0);
@@ -468,8 +468,8 @@ sealed class BatteryDiagnosticsWindow : Form
     private static string ReportText(DiagnosticPage page)
     {
         return "PeripheralBattery " + typeof(BatteryDiagnosticsWindow).Assembly.GetName().Version.ToString(3) + Environment.NewLine +
-            "Windows · сборка " + Environment.OSVersion.Version.Build +
-            (Environment.Is64BitOperatingSystem ? " · 64 бит" : " · 32 бит") + Environment.NewLine + Environment.NewLine +
+            "Windows · збірка " + Environment.OSVersion.Version.Build +
+            (Environment.Is64BitOperatingSystem ? " · 64 біти" : " · 32 біти") + Environment.NewLine + Environment.NewLine +
             page.Title + Environment.NewLine + string.Join(Environment.NewLine, page.Report);
     }
 

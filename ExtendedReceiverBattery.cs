@@ -114,7 +114,7 @@ static partial class Native
         }
 
         return new Reading(profile.Name, profile.Wired ? "USB · кабель" : "USB · 2,4 ГГц", level,
-            level.HasValue ? "Заряд получен" : "Устройство не передало заряд", profile.Kind, id, productCode,
+            level.HasValue ? "Рівень заряду отримано" : "Пристрій не повідомив рівень заряду", profile.Kind, id, productCode,
             charging: charging, usbPowered: profile.Wired);
     }
 

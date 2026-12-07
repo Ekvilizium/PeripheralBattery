@@ -108,11 +108,11 @@ sealed class DeviceTile : DashboardCard
         connection.ForeColor = muted;
         percentage.Text = reading.PercentText;
         percentage.ForeColor = reading.IsStale || !reading.Level.HasValue ? muted : low ? alert : primary;
-        percentage.AccessibleName = reading.Level.HasValue ? (reading.IsStale ? "Был заряд " : "Заряд ") + reading.PercentText : "Процент заряда недоступен";
+        percentage.AccessibleName = reading.Level.HasValue ? (reading.IsStale ? "Попередній заряд " : "Заряд ") + reading.PercentText : "Відсоток заряду недоступний";
         meter.Visible = reading.Level.HasValue;
         meter.SetReading(reading.Level, reading.IsStale ? muted : low ? alert : accent, reading.IsStale, animate);
-        state.Text = reading.Charging == true ? "Заряжается" : reading.UsbPowered ? "От кабеля" :
-            !reading.Level.HasValue ? "Нет данных" : low ? "Низкий заряд" : "";
+        state.Text = reading.Charging == true ? "Заряджається" : reading.UsbPowered ? "Від кабелю" :
+            !reading.Level.HasValue ? "Немає даних" : low ? "Низький заряд" : "";
         state.Visible = state.Text.Length > 0;
         state.ForeColor = contrast ? primary : powered ? accent : low ? alert : muted;
         state.Emphasized = powered || low;
@@ -124,10 +124,10 @@ sealed class DeviceTile : DashboardCard
         tips.SetToolTip(percentage, explanation);
         tips.SetToolTip(name, originalName == reading.Name ? reading.Name : reading.Name + Environment.NewLine + originalName);
         tips.SetToolTip(connection, connection.Text);
-        tips.SetToolTip(show, "Показывать заряд этого устройства на панели задач");
-        tips.SetToolTip(options, "Изменить имя и предупреждения");
-        show.AccessibleName = "Показывать на панели задач «" + reading.Name + "»";
-        options.AccessibleName = "Настроить «" + reading.Name + "»";
+        tips.SetToolTip(show, "Показувати заряд цього пристрою на панелі завдань");
+        tips.SetToolTip(options, "Змінити назву й нагадування");
+        show.AccessibleName = "Показувати на панелі завдань «" + reading.Name + "»";
+        options.AccessibleName = "Налаштувати «" + reading.Name + "»";
         updating = true;
         try { show.Checked = visible; }
         finally { updating = false; }
@@ -136,10 +136,10 @@ sealed class DeviceTile : DashboardCard
     private static string ExplainReading(Reading reading, string shortStatus)
     {
         if (!reading.Level.HasValue && reading.Charging != true && !reading.UsbPowered)
-            return "Устройство найдено. Чтобы узнать, доступен ли заряд, нажмите «Проверить подключение».";
+            return "Пристрій знайдено. Щоб дізнатися, чи доступні дані про заряд, натисніть «Перевірити підключення».";
         if (reading.IsStale && reading.SampledAt.HasValue)
-            return "Последнее значение " + reading.PercentText + " · " + reading.SampleTime;
-        if (reading.Approximate) return "Устройство передаёт приблизительный уровень заряда.";
+            return "Останнє значення " + reading.PercentText + " · " + reading.SampleTime;
+        if (reading.Approximate) return "Пристрій повідомляє приблизний рівень заряду.";
         return shortStatus.Length > 0 ? shortStatus : "Заряд " + reading.PercentText;
     }
 

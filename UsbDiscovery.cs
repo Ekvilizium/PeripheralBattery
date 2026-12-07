@@ -19,8 +19,8 @@ static partial class Native
     private const ushort ChargingUsage = 0x44;
     private static readonly Guid SystemContainer = new Guid("00000000-0000-0000-ffff-ffffffffffff");
     private static readonly Regex UsbProductPattern = new Regex(@"vid_([0-9a-f]{4})&pid_([0-9a-f]{4})", RegexOptions.IgnoreCase);
-    private static readonly Regex ReceiverName = new Regex(@"2[.,]4\s*(?:g(?:hz)?|ггц)\b|\b(?:dongle|receiver)\b|при[её]мник", RegexOptions.IgnoreCase);
-    private static readonly Regex WirelessName = new Regex(@"\bwireless\b|беспровод", RegexOptions.IgnoreCase);
+    private static readonly Regex ReceiverName = new Regex(@"2[.,]4\s*(?:g(?:hz)?|ггц)\b|\b(?:dongle|receiver)\b|при[её]мник|приймач", RegexOptions.IgnoreCase);
+    private static readonly Regex WirelessName = new Regex(@"\bwireless\b|беспровод|бездротов", RegexOptions.IgnoreCase);
     private static readonly Regex NetworkAdapterName = new Regex(@"\bwi[ -]?fi\b|\bwireless\s+(?:network|ac|ax|lan)\b|802\.11|\bbluetooth\s+(?:usb\s+)?(?:adapter|dongle|radio|receiver)\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
@@ -57,7 +57,7 @@ static partial class Native
         DeviceKind collectionKind;
         var standard = ReadStandardHid(path, id, instance, container, nodes, out collectionKind);
         return new Reading("Attack Shark X3 Pro", "USB · кабель", standard == null ? null : standard.Level,
-            "Питание от USB", DeviceKind.Mouse, id, WiredX3Product,
+            "Живлення від USB", DeviceKind.Mouse, id, WiredX3Product,
             charging: standard == null ? null : standard.Charging, usbPowered: true);
     }
 
@@ -115,9 +115,9 @@ static partial class Native
                 if (!result.ContainsKey(key))
                     result.Add(key, productCode == G321Product ? G321Reading(key,
                         battery == null ? (int?)null : battery.Level, battery == null ? null : battery.Charging) :
-                        new Reading(name, ReceiverName.IsMatch(name) ? "USB · приёмник" : "USB · аудио",
+                        new Reading(name, ReceiverName.IsMatch(name) ? "USB · приймач" : "USB · аудіо",
                         battery == null ? (int?)null : battery.Level,
-                        "Устройство не передало заряд",
+                        "Пристрій не повідомив рівень заряду",
                         kind == DeviceKind.Other ? DeviceKind.Headphones : kind, key, productCode,
                         charging: battery == null ? null : battery.Charging));
             }
@@ -138,14 +138,14 @@ static partial class Native
                 continue;
             }
 
-            var name = root.Name ?? (battery == null ? null : battery.Name) ?? "Устройство USB";
+            var name = root.Name ?? (battery == null ? null : battery.Name) ?? "USB‑пристрій";
             var kind = Hardware.GuessDeviceKind(name);
             bool logitech = IsLogitechBatteryReceiver(root.ProductCode);
             bool receiver = IsWirelessUsbName(name, kind);
             if (battery == null && !logitech && !receiver) continue;
             result[root.Id] = new Reading(name, logitech ? LogitechConnection(root.ProductCode) :
-                receiver ? "USB · приёмник" : "USB", battery == null ? (int?)null : battery.Level,
-                "Устройство видно в Windows · заряд не получен", kind, root.Id, root.ProductCode,
+                receiver ? "USB · приймач" : "USB", battery == null ? (int?)null : battery.Level,
+                "Windows бачить пристрій · рівень заряду невідомий", kind, root.Id, root.ProductCode,
                 charging: battery == null ? null : battery.Charging);
         }
     }
@@ -160,7 +160,7 @@ static partial class Native
     internal static List<string> ReadUsbInventory()
     {
         return PresentUsbRoots(true)
-            .Select(root => root.ProductCode + " · " + (root.Name ?? "Устройство USB"))
+            .Select(root => root.ProductCode + " · " + (root.Name ?? "USB‑пристрій"))
             .GroupBy(line => line, StringComparer.OrdinalIgnoreCase)
             .OrderBy(group => group.Key, StringComparer.OrdinalIgnoreCase)
             .Select(group => group.Key + (group.Count() > 1 ? " ×" + group.Count() : ""))
@@ -258,9 +258,9 @@ static partial class Native
                 var kind = Hardware.GuessDeviceKind(name);
                 if (!reportsBattery && !IsWirelessUsbName(name, kind == DeviceKind.Other ? collectionKind : kind)) return null;
                 bool receiver = ReceiverName.IsMatch(name);
-                return new Reading(string.IsNullOrWhiteSpace(name) ? "Устройство USB HID" : name,
-                    receiver ? "USB · приёмник" : "USB · HID", level,
-                    reportsBattery ? "Показание заряда недоступно" : "Устройство не передало заряд",
+                return new Reading(string.IsNullOrWhiteSpace(name) ? "USB‑пристрій HID" : name,
+                    receiver ? "USB · приймач" : "USB · HID", level,
+                    reportsBattery ? "Не вдалося зчитати рівень заряду" : "Пристрій не повідомив рівень заряду",
                     kind, id, UsbProductCode(path), charging: charging);
             }
             finally { HidD_FreePreparsedData(preparsed); }
@@ -324,8 +324,8 @@ static partial class Native
     {
         var sample = candidate.Level.HasValue && (!current.Level.HasValue || (current.Approximate && !candidate.Approximate)) ? candidate : current;
         var identity = current.Kind == DeviceKind.Other &&
-            (candidate.Kind != DeviceKind.Other || current.Name == "Устройство USB HID") ? candidate : current;
-        var connection = current.Connection == "USB · приёмник" || candidate.Connection == "USB · HID"
+            (candidate.Kind != DeviceKind.Other || current.Name == "USB‑пристрій HID") ? candidate : current;
+        var connection = current.Connection == "USB · приймач" || candidate.Connection == "USB · HID"
             ? current.Connection : candidate.Connection;
         return new Reading(identity.Name, connection, sample.Level, sample.Status, identity.Kind, current.Id,
             current.ProductCode ?? candidate.ProductCode, charging: sample.Charging ?? current.Charging ?? candidate.Charging,

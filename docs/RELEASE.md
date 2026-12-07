@@ -1,23 +1,23 @@
-# Preparing a Windows release
+# Підготовка випуску для Windows
 
-## Build and verify
+## Збирання та перевірка
 
-Use `package.ps1` on Windows with .NET Framework 4.8. It builds the application, checks the pinned hashes of both optional helper executables, and compares the contents of the ZIP with the staging files. By default it writes `dist/PeripheralBattery-Windows.zip` and `dist/PeripheralBattery-Windows.sha256`.
+Запустіть `package.ps1` у Windows із .NET Framework 4.8. Скрипт збирає застосунок, перевіряє хеші допоміжних модулів і звіряє файли всередині ZIP. За замовчуванням він створює `dist/PeripheralBattery-Windows.zip` і `dist/PeripheralBattery-Windows.sha256`.
 
 ```powershell
 .\package.ps1
 ```
 
-A source checkout can be built with `build.ps1`. To package it without either helper, run `package.ps1 -WithoutBackends`. This produces `PeripheralBattery-Windows-Core.zip`, which uses the Windows battery sources and built-in profiles.
+Для збирання з вихідного коду виконайте `build.ps1`. Команда `package.ps1 -WithoutBackends` створює архів `PeripheralBattery-Windows-Core.zip` із вбудованими профілями та джерелами даних Windows.
 
-To assemble the full archive from a checkout, place `BatteryTray.exe` in `ThirdParty/BatteryTray` and `headsetcontrol-windows-x86_64.exe` in `ThirdParty/HeadsetControl`. The packaging script verifies both files against the versions expected by the application. [BatteryTray 2.4.2 executable](https://github.com/qu1ncky/BatteryTray/releases/download/v2.4.2/BatteryTray.exe) · [HeadsetControl 4.3.0 executable](https://github.com/Sapd/HeadsetControl/releases/download/4.3.0/headsetcontrol-windows-x86_64.exe) · [Notices and source information](../THIRD-PARTY.md)
+Для повного архіву покладіть `BatteryTray.exe` у `ThirdParty/BatteryTray`, а `headsetcontrol-windows-x86_64.exe` у `ThirdParty/HeadsetControl`. Скрипт перевірить їхні хеші. [BatteryTray 2.4.2](https://github.com/qu1ncky/BatteryTray/releases/download/v2.4.2/BatteryTray.exe) · [HeadsetControl 4.3.0](https://github.com/Sapd/HeadsetControl/releases/download/4.3.0/headsetcontrol-windows-x86_64.exe) · [Ліцензії та вихідний код](../THIRD-PARTY.md)
 
-1. Extract the full archive to a clean folder and run `PeripheralBattery.exe` as a regular user. Check first launch, the taskbar widget, settings, help, and exit.
-2. Test on Windows 10 and Windows 11. Check a Bluetooth device, a USB receiver, unavailable charge, and changing a warning threshold. Include a gamepad and a wireless headset when available.
-3. Upload the verified ZIP and its `.sha256` file to the release for the matching app version. The Git history should contain build and documentation files without generated ZIPs, EXEs, or user reports.
+1. Розпакуйте архів у чисту папку й запустіть `PeripheralBattery.exe` від імені звичайного користувача. Перевірте перший запуск, віджет, налаштування, довідку та вихід.
+2. У Windows 10 і 11 перевірте підключення через Bluetooth і USB-приймач, стан без даних про заряд і зміну порога сповіщень. За можливості використайте також геймпад і бездротову гарнітуру.
+3. Додайте ZIP і відповідний файл `.sha256` до випуску з номером зібраної версії. У репозиторії зберігайте вихідний код, скрипти й документацію.
 
-## Make the repository public
+## Публікація
 
-The owner chooses the terms for the application's own source and binaries. If the goal is open source, select a license and add its text to the root of the repository before announcing that others may modify or redistribute the app. Third-party notices describe the individual upstream projects. [GitHub license guide](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/licensing-a-repository)
+Для Microsoft Store використовуйте комплект Partner Center. [Підготовка MSIX та картки застосунку](https://github.com/Ekvilizium/PeripheralBattery/blob/main/store/START-HERE.md)
 
-Review the repository history, release assets and attached reports before changing visibility.
+Перед відкриттям репозиторію власник визначає умови поширення застосунку. Для відкритого вихідного коду додайте вибрану ліцензію до кореня репозиторію. Перегляньте історію, файли випусків і долучені звіти перед зміною видимості. [Посібник із ліцензування на GitHub](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/licensing-a-repository)

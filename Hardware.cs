@@ -12,7 +12,6 @@ using Microsoft.Win32.SafeHandles;
 using Windows.Devices.Bluetooth;
 using Windows.Devices.Bluetooth.GenericAttributeProfile;
 using Windows.Devices.Enumeration;
-using Windows.Foundation;
 using Windows.Storage.Streams;
 
 enum DeviceKind { Other, Mouse, Headphones, Keyboard, Gamepad, Speaker, Stylus, Phone, Watch }
@@ -27,7 +26,7 @@ sealed class Reading
     public readonly bool? Charging;
     public readonly bool UsbPowered, Approximate;
 
-    public Reading(string name, string connection, int? level, string status = "Нет данных о заряде", DeviceKind kind = DeviceKind.Other,
+    public Reading(string name, string connection, int? level, string status = "Заряд поки невідомий", DeviceKind kind = DeviceKind.Other,
                    string id = null, string productCode = null, DateTimeOffset? sampledAt = null, bool isStale = false,
                    bool? charging = null, bool usbPowered = false, bool approximate = false)
     {
@@ -54,14 +53,14 @@ sealed class Reading
     {
         get
         {
-            if (string.IsNullOrWhiteSpace(Connection)) return "Подключение не определено";
+            if (string.IsNullOrWhiteSpace(Connection)) return "Тип підключення невідомий";
             if (Connection.StartsWith("Bluetooth", StringComparison.OrdinalIgnoreCase)) return "Bluetooth";
             switch (Connection)
             {
                 case "USB · 2,4 ГГц":
-                case "USB · приёмник": return "USB‑приёмник";
+                case "USB · приймач": return "USB‑приймач";
                 case "USB · кабель": return "USB‑кабель";
-                case "USB · аудио":
+                case "USB · аудіо":
                 case "USB · HID": return "USB";
                 default: return Connection;
             }
@@ -76,7 +75,7 @@ sealed class Reading
 
     public Reading WithoutFreshTelemetry()
     {
-        return new Reading(Name, Connection, Level, "Ожидание обновления", Kind, Id, ProductCode, SampledAt, Level.HasValue,
+        return new Reading(Name, Connection, Level, "Очікування оновлення", Kind, Id, ProductCode, SampledAt, Level.HasValue,
             approximate: Approximate);
     }
 
@@ -112,9 +111,9 @@ sealed class ScanResult
     {
         get
         {
-            if (BluetoothUnavailable && WindowsDevicesUnavailable) return "Проверка устройств завершилась частично";
-            if (WindowsDevicesUnavailable) return "Часть данных Windows недоступна";
-            return BluetoothUnavailable ? "Часть данных Bluetooth недоступна" : null;
+            if (BluetoothUnavailable && WindowsDevicesUnavailable) return "Пристрої перевірено частково";
+            if (WindowsDevicesUnavailable) return "Частина даних Windows недоступна";
+            return BluetoothUnavailable ? "Частина даних Bluetooth недоступна" : null;
         }
     }
 }
@@ -223,7 +222,7 @@ static class Hardware
     private static async Task<Reading> ReadBluetooth(List<BluetoothEndpoint> endpoints, List<Native.BatteryNode> batteryNodes)
     {
         var name = endpoints.Select(endpoint => endpoint.Device.Name).FirstOrDefault(value => !string.IsNullOrWhiteSpace(value)) ??
-            "Устройство Bluetooth";
+            "Пристрій Bluetooth";
         var kind = endpoints.Select(endpoint => BluetoothKind(endpoint.Device)).FirstOrDefault(value => value != DeviceKind.Other);
         var addresses = new HashSet<string>(endpoints.Select(endpoint => endpoint.MacAddress).Where(value => value != null),
             StringComparer.OrdinalIgnoreCase);
@@ -316,14 +315,14 @@ static class Hardware
 
     internal static DeviceKind GuessDeviceKind(string name)
     {
-        if (Regex.IsMatch(name, "mouse|мышь|x3pro|mx master|mx anywhere", RegexOptions.IgnoreCase)) return DeviceKind.Mouse;
-        if (Regex.IsMatch(name, @"headset|headphones|earbuds|buds|airpods|hyperx cloud|\bg321\b|наушники|гарнитура", RegexOptions.IgnoreCase)) return DeviceKind.Headphones;
-        if (Regex.IsMatch(name, "keyboard|клавиатура", RegexOptions.IgnoreCase)) return DeviceKind.Keyboard;
-        if (Regex.IsMatch(name, "gamepad|joystick|dualsense|dualshock|joy-con|wireless controller|xbox.*controller|геймпад", RegexOptions.IgnoreCase)) return DeviceKind.Gamepad;
+        if (Regex.IsMatch(name, "mouse|мышь|миша|x3pro|mx master|mx anywhere", RegexOptions.IgnoreCase)) return DeviceKind.Mouse;
+        if (Regex.IsMatch(name, @"headset|headphones|earbuds|buds|airpods|hyperx cloud|\bg321\b|наушники|гарнитура|навушники|гарнітура", RegexOptions.IgnoreCase)) return DeviceKind.Headphones;
+        if (Regex.IsMatch(name, "keyboard|клавиатура|клавіатура", RegexOptions.IgnoreCase)) return DeviceKind.Keyboard;
+        if (Regex.IsMatch(name, "gamepad|joystick|dualsense|dualshock|joy-con|wireless controller|xbox.*controller|геймпад|ігровий контролер", RegexOptions.IgnoreCase)) return DeviceKind.Gamepad;
         if (Regex.IsMatch(name, "speaker|soundbar|колонка|саундбар", RegexOptions.IgnoreCase)) return DeviceKind.Speaker;
-        if (Regex.IsMatch(name, @"\bstylus\b|\b(?:surface|digital) pen\b|стилус", RegexOptions.IgnoreCase)) return DeviceKind.Stylus;
+        if (Regex.IsMatch(name, @"\bstylus\b|\b(?:surface|digital) pen\b|стилус|стилюс", RegexOptions.IgnoreCase)) return DeviceKind.Stylus;
         if (Regex.IsMatch(name, @"\b(?:smartphone|iphone)\b|смартфон", RegexOptions.IgnoreCase)) return DeviceKind.Phone;
-        if (Regex.IsMatch(name, @"\b(?:smartwatch|apple watch|galaxy watch)\b|смарт[- ]часы", RegexOptions.IgnoreCase)) return DeviceKind.Watch;
+        if (Regex.IsMatch(name, @"\b(?:smartwatch|apple watch|galaxy watch)\b|смарт[- ]часы|смарт[- ]годинник", RegexOptions.IgnoreCase)) return DeviceKind.Watch;
         return DeviceKind.Other;
     }
 
@@ -332,7 +331,7 @@ static class Hardware
         try
         {
             using (var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10)))
-                return await Complete(DeviceInformation.FindAllAsync(selector(),
+                return await WindowsCompatibility.Complete(DeviceInformation.FindAllAsync(selector(),
                     new[] { Address, Container, AssociationContainer, BatteryLife, ChargingState, AppearanceCategory, AppearanceSubcategory,
                         ClassicMajorClass, ClassicMinorClass },
                     DeviceInformationKind.AssociationEndpoint), timeout.Token);
@@ -340,25 +339,6 @@ static class Hardware
         catch (UnauthorizedAccessException) { return null; }
         catch (OperationCanceledException) { return null; }
         catch (COMException) { return null; }
-    }
-
-    private static async Task<T> Complete<T>(IAsyncOperation<T> operation, CancellationToken token)
-    {
-        var completion = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
-        operation.Completed = delegate(IAsyncOperation<T> finished, AsyncStatus status)
-        {
-            try { completion.TrySetResult(finished.GetResults()); }
-            catch (Exception error) { completion.TrySetException(error); }
-        };
-        using (token.Register(delegate { completion.TrySetCanceled(); }))
-        {
-            try { return await completion.Task; }
-            catch (OperationCanceledException)
-            {
-                operation.Cancel();
-                throw;
-            }
-        }
     }
 
     private static object Property(DeviceInformation device, string key)
@@ -403,10 +383,10 @@ static class Hardware
         var samples = new List<Tuple<int?, bool?>>();
         try
         {
-            using (var device = await Complete(BluetoothLEDevice.FromIdAsync(id), token))
+            using (var device = await WindowsCompatibility.Complete(BluetoothLEDevice.FromIdAsync(id), token))
             {
                 if (device == null || device.ConnectionStatus != BluetoothConnectionStatus.Connected) return Tuple.Create<int?, bool?>(null, null);
-                var services = await Complete(device.GetGattServicesForUuidAsync(BatteryService, BluetoothCacheMode.Cached), token);
+                var services = await WindowsCompatibility.Complete(device.GetGattServicesForUuidAsync(BatteryService, BluetoothCacheMode.Cached), token);
                 if (services.Status != GattCommunicationStatus.Success) return Tuple.Create<int?, bool?>(null, null);
                 try
                 {
@@ -467,13 +447,13 @@ static class Hardware
         try
         {
             token.ThrowIfCancellationRequested();
-            var result = await Complete(service.GetCharacteristicsForUuidAsync(uuid, BluetoothCacheMode.Cached), token);
+            var result = await WindowsCompatibility.Complete(service.GetCharacteristicsForUuidAsync(uuid, BluetoothCacheMode.Cached), token);
             if (result.Status != GattCommunicationStatus.Success) return null;
             foreach (var item in result.Characteristics)
             {
                 if ((item.CharacteristicProperties & GattCharacteristicProperties.Read) == 0) continue;
                 token.ThrowIfCancellationRequested();
-                var value = await Complete(item.ReadValueAsync(BluetoothCacheMode.Uncached), token);
+                var value = await WindowsCompatibility.Complete(item.ReadValueAsync(BluetoothCacheMode.Uncached), token);
                 if (value.Status != GattCommunicationStatus.Success || value.Value == null || value.Value.Length > 32) continue;
                 var bytes = new byte[value.Value.Length];
                 using (var reader = DataReader.FromBuffer(value.Value)) reader.ReadBytes(bytes);
@@ -562,7 +542,7 @@ static partial class Native
         Guid wiredContainer = Guid.Empty;
         var handled = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var collectionKinds = new Dictionary<string, HashSet<DeviceKind>>(StringComparer.OrdinalIgnoreCase);
-        var name = "Беспроводная мышь";
+        var name = "Бездротова миша";
         Guid hid;
         HidD_GetHidGuid(out hid);
         var set = SetupDiGetClassDevsW(ref hid, null, IntPtr.Zero, 0x12); // Present, device interfaces
@@ -595,7 +575,7 @@ static partial class Native
                         continue;
                     }
                     if (vendor != null && (currentVendor == null || vendor.Level.HasValue || vendor.Charging == true ||
-                        currentVendor.Connection == "USB · аудио" || (g321 && !currentVendor.Level.HasValue)))
+                        currentVendor.Connection == "USB · аудіо" || (g321 && !currentVendor.Level.HasValue)))
                         result[id] = vendor;
                 }
                 if (productCode == WiredX3Product && path.IndexOf("&mi_02", StringComparison.OrdinalIgnoreCase) >= 0)
@@ -631,12 +611,12 @@ static partial class Native
                 }
                 if (path.IndexOf(mouse ? "&mi_02" : "&mi_03", StringComparison.OrdinalIgnoreCase) < 0) continue;
                 if (headset)
-                    result[id] = new Reading("HyperX Cloud III S Wireless", "USB · 2,4 ГГц", null, "Канал заряда недоступен", DeviceKind.Headphones, id, productCode);
+                    result[id] = new Reading("HyperX Cloud III S Wireless", "USB · 2,4 ГГц", null, "Канал даних про заряд недоступний", DeviceKind.Headphones, id, productCode);
                 using (var handle = CreateFileW(path, 0xC0000000, 3, IntPtr.Zero, 3, headset ? 0x40000000u : 0u, IntPtr.Zero))
                 {
                     if (handle.IsInvalid)
                     {
-                        if (mouse) result[id] = new Reading(name, "USB · 2,4 ГГц", null, "Приёмник недоступен", DeviceKind.Mouse, id, productCode);
+                        if (mouse) result[id] = new Reading(name, "USB · 2,4 ГГц", null, "Приймач недоступний", DeviceKind.Mouse, id, productCode);
                         continue;
                     }
                     IntPtr preparsed;
@@ -653,7 +633,7 @@ static partial class Native
                         bool? charging;
                         var level = QueryHeadset(handle, caps, out charging);
                         result[id] = new Reading("HyperX Cloud III S Wireless", "USB · 2,4 ГГц", level == 255 ? null : level,
-                            level == 255 ? "Гарнитура отключена от приёмника" : "Нет данных о заряде", DeviceKind.Headphones, id, productCode,
+                            level == 255 ? "Гарнітуру від’єднано від приймача" : "Заряд поки невідомий", DeviceKind.Headphones, id, productCode,
                             charging: charging);
                         handled.Add(id);
                         continue;
@@ -798,9 +778,9 @@ static partial class Native
         bool mouseOnline = reply != null && reply[5] == 0;
         // The receiver retains both battery bytes while the paired devices are away.
         yield return new Reading(mouseName, connection, mouseOnline ? ReceiverLevel(reply[3]) : null,
-            reply != null && !mouseOnline ? "Мышь спит или отключена" : "Нет данных о заряде", DeviceKind.Mouse, id, productCode);
+            reply != null && !mouseOnline ? "Миша в режимі сну або вимкнена" : "Заряд поки невідомий", DeviceKind.Mouse, id, productCode);
         if (reply != null && reply[4] == 0)
-            yield return new Reading("Беспроводная клавиатура", connection, ReceiverLevel(reply[2]),
+            yield return new Reading("Бездротова клавіатура", connection, ReceiverLevel(reply[2]),
                 kind: DeviceKind.Keyboard, id: id + ":keyboard", productCode: productCode);
     }
 

@@ -19,7 +19,7 @@ static class BatteryTrayBackend
         RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
     private static readonly Regex ProductInId = new Regex(@"(?:^|:)(?<vid>[0-9a-f]{4}):(?<pid>[0-9a-f]{4})(?:$|:)",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-    private static readonly Regex ReceiverRoute = new Regex(@"2[.,]4\s*(?:g|г)|\b(?:dongle|receiver)\b|при[её]мник",
+    private static readonly Regex ReceiverRoute = new Regex(@"2[.,]4\s*(?:g|г)|\b(?:dongle|receiver)\b|при[её]мник|приймач",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     private static readonly Regex Wireless24 = new Regex(@"2[.,]4\s*(?:g|г)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
@@ -94,7 +94,7 @@ static class BatteryTrayBackend
                 value <= 100 ? (int?)value : null;
             if (!level.HasValue && charging != true) continue;
             bool estimate = match.Groups["estimate"].Value == "True";
-            var status = !level.HasValue ? "Процент недоступен" : estimate ? "Приблизительная оценка" : "Заряд получен";
+            var status = !level.HasValue ? "Відсоток недоступний" : estimate ? "Орієнтовний заряд" : "Рівень заряду отримано";
             result.Add(new Reading(name, Connection(via), level, status,
                 Kind(match.Groups["kind"].Value, name), "bttray:" + id, product, charging: charging,
                 usbPowered: match.Groups["full"].Value == "True" && IsWired(via),
@@ -125,7 +125,7 @@ static class BatteryTrayBackend
     {
         if (IsWired(via)) return "USB · кабель";
         if (Wireless24.IsMatch(via)) return "USB · 2,4 ГГц";
-        return ReceiverRoute.IsMatch(via) ? "USB · приёмник" : "USB";
+        return ReceiverRoute.IsMatch(via) ? "USB · приймач" : "USB";
     }
 
     private static DeviceKind Kind(string kind, string name)
@@ -145,7 +145,7 @@ static class BatteryTrayBackend
 
 static class UsbBatterySources
 {
-    private static readonly Regex ModelNoise = new Regex(@"\b(?:2[.,]4\s*(?:ghz|ггц)|usb\s+audio|usb|dongle|receiver|при[её]мник)\b",
+    private static readonly Regex ModelNoise = new Regex(@"\b(?:2[.,]4\s*(?:ghz|ггц)|usb\s+(?:audio|аудио|аудіо)|usb|dongle|receiver|при[её]мник|приймач)\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     internal static List<Reading> Merge(IEnumerable<Reading> nativeReadings, IEnumerable<Reading> providerReadings)
@@ -176,7 +176,7 @@ static class UsbBatterySources
             if (!matched.Add(current.Id)) continue;
             bool useProvider = sample.Level.HasValue && (!current.Level.HasValue || (current.Approximate && !sample.Approximate));
             var battery = useProvider ? sample : current;
-            var connection = current.Connection == "USB" || current.Connection == "USB · аудио" ||
+            var connection = current.Connection == "USB" || current.Connection == "USB · аудіо" ||
                 current.Connection == "USB · HID" ? sample.Connection : current.Connection;
             readings[readings.IndexOf(current)] = new Reading(
                 current.Kind == DeviceKind.Other ? sample.Name : current.Name, connection, battery.Level, battery.Status,

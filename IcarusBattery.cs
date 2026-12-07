@@ -33,7 +33,7 @@ static partial class Native
                     level = QueryIcarusLevel(handle, stream);
             }
         }
-        return new Reading("Press Play ICARUS V2 NearLink", "USB · 2,4 ГГц", level, "Мышь не передала заряд",
+        return new Reading("Press Play ICARUS V2 NearLink", "USB · 2,4 ГГц", level, "Миша не повідомила рівень заряду",
             DeviceKind.Mouse, id, IcarusProduct);
     }
 

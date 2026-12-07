@@ -56,9 +56,9 @@ abstract class SettingsDialog : Form
         actions.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 91));
         actions.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 112));
         actions.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        var save = new DashboardButton { Text = "Сохранить", Prominent = true, Dock = DockStyle.Fill,
+        var save = new DashboardButton { Text = "Зберегти", Prominent = true, Dock = DockStyle.Fill,
             Margin = Padding.Empty, DialogResult = DialogResult.OK, TabIndex = 1 };
-        var cancel = new DashboardButton { Text = "Отмена", Quiet = true, Dock = DockStyle.Fill, CausesValidation = false,
+        var cancel = new DashboardButton { Text = "Скасувати", Quiet = true, Dock = DockStyle.Fill, CausesValidation = false,
             Margin = new Padding(0, 0, 8, 0), DialogResult = DialogResult.Cancel, TabIndex = 0 };
         actions.Controls.Add(cancel, 1, 0);
         actions.Controls.Add(save, 2, 0);

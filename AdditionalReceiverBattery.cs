@@ -164,7 +164,7 @@ static partial class Native
         bool? power = sample == null ? null : sample.Item2;
         return new Reading(profile.Name, connection,
             sample == null ? (int?)null : sample.Item1,
-            "Устройство не передало заряд", profile.Kind, id, productCode,
+            "Пристрій не повідомив рівень заряду", profile.Kind, id, productCode,
             charging: profile.PowerFlagOnly ? null : power,
             usbPowered: profile.Wired == true || (profile.PowerFlagOnly && power == true),
             approximate: profile.Approximate);

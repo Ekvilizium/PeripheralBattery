@@ -33,7 +33,7 @@ static partial class Native
                     level = QueryDarkrim(stream, out charging);
             }
         }
-        return new Reading("DARKRIM SHADOW", "USB · 2,4 ГГц", level, "Гарнитура не передала заряд",
+        return new Reading("DARKRIM SHADOW", "USB · 2,4 ГГц", level, "Гарнітура не повідомила рівень заряду",
             DeviceKind.Headphones, id, DarkrimProduct, charging: charging, approximate: level.HasValue);
     }
 

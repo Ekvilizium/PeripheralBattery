@@ -1,11 +1,11 @@
 # HeadsetControl 4.3.0
 
-This directory contains the unmodified Windows x86-64 release of HeadsetControl by Denis Arnst and contributors. HeadsetControl is distributed under GNU GPL version 3. See `LICENSE`.
+У цій папці міститься оригінальний випуск HeadsetControl для Windows x86-64 від Denis Arnst та інших авторів. HeadsetControl поширюється за GNU GPL версії 3. [Текст ліцензії](LICENSE)
 
-- [Official HeadsetControl 4.3.0 release](https://github.com/Sapd/HeadsetControl/releases/tag/4.3.0)
-- [Source and build workflow at the 4.3.0 tag](https://github.com/Sapd/HeadsetControl/tree/4.3.0)
-- Release executable SHA-256 `e371da043710ddb8fc70af77f2ccad1cd03f8c6f49ba423e08764ad7a94a3c40`
+- [Офіційний випуск HeadsetControl 4.3.0](https://github.com/Sapd/HeadsetControl/releases/tag/4.3.0)
+- [Вихідний код і збирання версії 4.3.0](https://github.com/Sapd/HeadsetControl/tree/4.3.0)
+- SHA-256 виконуваного файла `e371da043710ddb8fc70af77f2ccad1cd03f8c6f49ba423e08764ad7a94a3c40`
 
-The `source` directory contains the upstream HeadsetControl source archive and the exact sources of the statically linked HIDAPI 0.15.0 and getopt-win 2.42.0 dependencies. Their licenses are included in their source archives. The vcpkg port metadata and the static-output patch used in the Windows build are also included.
+Папка `source` містить архів вихідного коду HeadsetControl і вихідний код статично скомпонованих залежностей HIDAPI 0.15.0 і getopt-win 2.42.0. Їхні ліцензії містяться у відповідних архівах. До комплекту також входять метадані портів vcpkg і латка для збирання статичної версії у Windows.
 
-The release workflow uses [vcpkg revision 9e593bb](https://github.com/microsoft/vcpkg/tree/9e593bb18ea69cc5095e012465dcd675a822ed0d), the upstream `windows-msvc` CMake preset, and the `x64-windows-static` triplet. The instructions and scripts are in the upstream source archive, including `.github/workflows/build-artifacts.yml` and `CMakePresets.json`.
+У збиранні використовуються ревізія vcpkg `9e593bb`, профіль CMake `windows-msvc` і триплет `x64-windows-static`. Інструкції та скрипти містяться в оригінальному архіві вихідного коду, зокрема у `.github/workflows/build-artifacts.yml` і `CMakePresets.json`. [Ревізія vcpkg](https://github.com/microsoft/vcpkg/tree/9e593bb18ea69cc5095e012465dcd675a822ed0d)

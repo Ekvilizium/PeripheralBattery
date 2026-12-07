@@ -1,4 +1,4 @@
-param([string]$OutputPath = (Join-Path $PSScriptRoot 'PeripheralBattery.exe'))
+﻿param([string]$OutputPath = (Join-Path $PSScriptRoot 'PeripheralBattery.exe'))
 
 $ErrorActionPreference = 'Stop'
 
@@ -14,11 +14,14 @@ $references = @(
     (Join-Path $wpf 'UIAutomationClient.dll')
     (Join-Path $wpf 'UIAutomationTypes.dll')
     (Join-Path $wpf 'WindowsBase.dll')
+    (Join-Path $metadata 'Windows.ApplicationModel.winmd')
+    (Join-Path $metadata 'Windows.Data.winmd')
     (Join-Path $metadata 'Windows.Devices.winmd')
     (Join-Path $metadata 'Windows.Foundation.winmd')
     (Join-Path $metadata 'Windows.Gaming.winmd')
     (Join-Path $metadata 'Windows.System.winmd')
     (Join-Path $metadata 'Windows.Storage.winmd')
+    (Join-Path $metadata 'Windows.UI.winmd')
 ) | ForEach-Object { '/reference:' + $_ }
 
 $sources = Get-ChildItem -LiteralPath $PSScriptRoot -Filter '*.cs' | ForEach-Object FullName
@@ -27,4 +30,4 @@ $resources = @("/win32manifest:$manifest")
 $icon = Join-Path $PSScriptRoot 'assets\PeripheralBattery.ico'
 if (Test-Path -LiteralPath $icon -PathType Leaf) { $resources += "/win32icon:$icon" }
 & $compiler /nologo /target:winexe /platform:anycpu /optimize+ /codepage:65001 $resources "/out:$OutputPath" $references $sources
-if ($LASTEXITCODE -ne 0) { throw 'Build failed.' }
+if ($LASTEXITCODE -ne 0) { throw 'Не вдалося зібрати застосунок.' }

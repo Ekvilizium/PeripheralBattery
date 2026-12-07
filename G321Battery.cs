@@ -16,7 +16,7 @@ static partial class Native
     private static Reading G321Reading(string id, int? level, bool? charging = null, string status = null)
     {
         return new Reading("Logitech G321 LIGHTSPEED", "USB · 2,4 ГГц", level,
-            status ?? "Приёмник подключён · гарнитура не передала заряд", DeviceKind.Headphones, id, G321Product, charging: charging);
+            status ?? "Приймач підключено · гарнітура не повідомила рівень заряду", DeviceKind.Headphones, id, G321Product, charging: charging);
     }
 
     private static Reading TryReadG321Battery(string path, string id)
@@ -56,19 +56,19 @@ static partial class Native
         {
             if (metadata.IsInvalid)
             {
-                error = "Windows не открыла HID‑интерфейс · код " + Marshal.GetLastWin32Error();
+                error = "Не вдалося відкрити HID‑інтерфейс у Windows · код " + Marshal.GetLastWin32Error();
                 return false;
             }
             IntPtr preparsed;
             if (!HidD_GetPreparsedData(metadata, out preparsed))
             {
-                error = "Windows не предоставила HID‑дескриптор";
+                error = "Windows не надала HID‑дескриптор";
                 return false;
             }
             try
             {
                 if (HidP_GetCaps(preparsed, out caps) == HidSuccess) return true;
-                error = "Не удалось прочитать размеры HID‑отчётов";
+                error = "Не вдалося прочитати розміри HID‑звітів";
                 return false;
             }
             finally { HidD_FreePreparsedData(preparsed); }
@@ -80,7 +80,7 @@ static partial class Native
         status = null;
         if (!Monitor.TryEnter(G321QueryLock, 150))
         {
-            status = "Уже идёт опрос Logitech G321";
+            status = "Перевірка Logitech G321 вже триває";
             return null;
         }
         try
@@ -89,14 +89,14 @@ static partial class Native
             {
                 if (reader.IsInvalid)
                 {
-                    status = "Windows не открыла чтение HID · код " + Marshal.GetLastWin32Error();
+                    status = "Не вдалося відкрити HID для читання у Windows · код " + Marshal.GetLastWin32Error();
                     return null;
                 }
                 using (var writer = CreateFileW(path, 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero))
                 {
                     if (writer.IsInvalid)
                     {
-                        status = "Windows не открыла отправку запроса HID · код " + Marshal.GetLastWin32Error();
+                        status = "Не вдалося відкрити HID для надсилання запиту у Windows · код " + Marshal.GetLastWin32Error();
                         return null;
                     }
                     HidD_FlushQueue(reader);
@@ -107,12 +107,12 @@ static partial class Native
         }
         catch (IOException)
         {
-            status = "Ошибка обмена с USB‑приёмником";
+            status = "Помилка обміну з USB‑приймачем";
             return null;
         }
         catch (UnauthorizedAccessException)
         {
-            status = "Windows ограничила доступ к HID‑приёмнику";
+            status = "Windows обмежила доступ до HID‑приймача";
             return null;
         }
         finally { Monitor.Exit(G321QueryLock); }
@@ -134,7 +134,7 @@ static partial class Native
                 pending = stream.ReadAsync(reply, 0, reply.Length, timeout.Token);
                 if (!HidD_SetFeature(writer, request, request.Length))
                 {
-                    status = "Приёмник не принял запрос заряда";
+                    status = "Приймач відхилив запит про рівень заряду";
                     return null;
                 }
                 // Consume an already completed response even if the timeout fired just after it arrived.
@@ -146,7 +146,7 @@ static partial class Native
                     var level = DecodeG321Battery(reply, count);
                     if (level.HasValue)
                     {
-                        status = "Приёмник передал заряд " + level.Value + "%";
+                        status = "Приймач " + BatteryDiagnosticsPresentation.G321ChargePhrase + " " + level.Value + "%";
                         return level;
                     }
                     otherReports++;
@@ -166,8 +166,8 @@ static partial class Native
                 }
             }
         }
-        status = "Приёмник принял запрос · корректного ответа нет за " + G321ReplyTimeoutMs + " мс";
-        if (otherReports > 0) status += " · других отчётов " + otherReports;
+        status = "Приймач " + BatteryDiagnosticsPresentation.G321AcceptedPhrase + " · коректної відповіді не отримано за " + G321ReplyTimeoutMs + " мс";
+        if (otherReports > 0) status += " · інших звітів " + otherReports;
         return null;
     }
 
