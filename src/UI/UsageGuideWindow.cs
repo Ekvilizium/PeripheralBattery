@@ -48,20 +48,20 @@ sealed class UsageGuideWindow : Form
             Margin = Padding.Empty, TextAlign = ContentAlignment.MiddleLeft }, 1, 0);
         layout.Controls.Add(header, 0, 0);
 
-        var steps = new DashboardCard { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, CornerRadius = 16,
+        var steps = new DashboardCard { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, CornerRadius = 8,
             Margin = Padding.Empty, Padding = new Padding(12, 2, 12, 2) };
         steps.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         for (int i = 0; i < 3; i++) steps.RowStyles.Add(new RowStyle(SizeType.Percent, 100 / 3f));
         steps.Controls.Add(Step(MenuIcon.Devices, "Підключіть пристрій",
             "Увімкніть пристрій і підключіть його через Bluetooth або USB‑приймач.", false), 0, 0);
         steps.Controls.Add(Step(MenuIcon.Visibility, "Виберіть, що показувати",
-            "Увімкніть показ на картці пристрою. У меню ⋯ можна змінити назву й нагадування.", true), 0, 1);
+            "Перемикач у рядку вмикає показ на панелі завдань. Натисніть рядок, щоб змінити назву й нагадування.", true), 0, 1);
         steps.Controls.Add(Step(MenuIcon.Diagnostics, "Якщо заряд не відображається",
-            "Виведіть пристрій зі сну й натисніть «Оновити». Якщо заряд не з’явився, перевірте підключення.", true), 0, 2);
+            "Причина написана в рядку пристрою. Виведіть його зі сну й оновіть заряд або перевірте підключення.", true), 0, 2);
         layout.Controls.Add(steps, 0, 1);
         layout.Controls.Add(new Label
         {
-            Text = "Хрестик приховує головне вікно. Кнопка «Вихід» прибирає віджет.",
+            Text = "Панель зникає після натискання поза нею. Вихід із застосунку є в меню.",
             ForeColor = muted, Font = small, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft,
             Margin = new Padding(2, 0, 0, 0)
         }, 0, 2);

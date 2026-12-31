@@ -43,7 +43,7 @@ try {
     $version = [Reflection.AssemblyName]::GetAssemblyName($binary).Version.ToString(3)
 
     foreach ($file in @(
-        'README.md', 'COMPATIBILITY.md', 'USB-CATALOG.csv', 'THIRD-PARTY.md', 'docs\RELEASE.md', 'docs\preview.png',
+        'README.md', 'CHANGELOG.md', 'COMPATIBILITY.md', 'USB-CATALOG.csv', 'THIRD-PARTY.md', 'docs\RELEASE.md', 'docs\preview.png', 'docs\widget-preview.png',
         'docs\licenses\g321-studio.txt', 'docs\licenses\g435-battery-percentage.txt',
         'docs\licenses\halobattery.txt', 'docs\licenses\powertoys.txt',
         'docs\licenses\razer-barracuda-x-battery.txt'
@@ -70,8 +70,8 @@ try {
             'ThirdParty\HeadsetControl\source\getopt-win32-vcpkg.json',
             'ThirdParty\HeadsetControl\source\getopt-static-output-name.diff'
         )) { Copy-PackageFile $file }
-        Assert-BackendHash 'ThirdParty\BatteryTray\BatteryTray.exe' 'BatteryTrayBackend.cs'
-        Assert-BackendHash 'ThirdParty\HeadsetControl\headsetcontrol-windows-x86_64.exe' 'HeadsetControlBackend.cs'
+        Assert-BackendHash 'ThirdParty\BatteryTray\BatteryTray.exe' 'src\Devices\BatteryTrayBackend.cs'
+        Assert-BackendHash 'ThirdParty\HeadsetControl\headsetcontrol-windows-x86_64.exe' 'src\Devices\HeadsetControlBackend.cs'
     }
 
     Add-Type -AssemblyName System.IO.Compression.FileSystem

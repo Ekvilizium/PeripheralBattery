@@ -1,0 +1,24 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test
+        shell: powershell
+        run: .\test.ps1
+      - name: Package without third-party backends
+        shell: powershell
+        run: .\package.ps1 -WithoutBackends
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PeripheralBattery-Windows-Core
+          path: |
+            dist/PeripheralBattery-Windows-Core.zip
+            dist/PeripheralBattery-Windows-Core.sha256

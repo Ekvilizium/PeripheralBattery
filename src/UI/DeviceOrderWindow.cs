@@ -21,7 +21,7 @@ sealed class DeviceOrderWindow : SettingsDialog
         public bool Notify;
         public int AlertAt;
         public string DisplayName { get { return string.IsNullOrWhiteSpace(Alias) ? Device.Name : Alias; } }
-        public string Status { get { return VisibleOnTaskbar ? Device.ConnectionLabel : Device.ConnectionLabel + " · приховано"; } }
+        public string Status { get { return VisibleOnTaskbar ? Device.ConnectionLabel : "Не показано на панелі"; } }
         public override string ToString() { return DisplayName + " · " + Status; }
     }
 
@@ -32,15 +32,16 @@ sealed class DeviceOrderWindow : SettingsDialog
         TextAlign = HorizontalAlignment.Right, AccessibleName = "Поріг нагадування у відсотках" };
     private readonly Label deviceName;
     private readonly Label deviceConnection;
-    private readonly DashboardButton earlier = new DashboardButton { Text = "↑", AccessibleName = "Перемістити пристрій вище", Dock = DockStyle.Fill };
-    private readonly DashboardButton later = new DashboardButton { Text = "↓", AccessibleName = "Перемістити пристрій нижче", Dock = DockStyle.Fill };
+    private readonly Label deviceCharge;
+    private readonly DashboardButton earlier = new DashboardButton { Glyph = MenuIcon.Up, Quiet = true, AccessibleName = "Перемістити пристрій вище", Dock = DockStyle.Fill };
+    private readonly DashboardButton later = new DashboardButton { Glyph = MenuIcon.Down, Quiet = true, AccessibleName = "Перемістити пристрій нижче", Dock = DockStyle.Fill };
     private readonly DashboardButton resetAlias = new DashboardButton { Text = "Скинути", AccessibleName = "Повернути початкову назву", Quiet = true, Dock = DockStyle.Fill };
     private readonly DashboardButton decrease = new DashboardButton { Text = "−", AccessibleName = "Зменшити поріг на один відсотковий пункт", Quiet = true, Dock = DockStyle.Fill };
     private readonly DashboardButton increase = new DashboardButton { Text = "+", AccessibleName = "Збільшити поріг на один відсотковий пункт", Quiet = true, Dock = DockStyle.Fill };
     private readonly CheckBox showOnTaskbar = new SettingsSwitch { Text = "Показувати на панелі завдань", Dock = DockStyle.Fill, Margin = Padding.Empty };
     private readonly CheckBox notify = new SettingsSwitch { Text = "Нагадувати про низький заряд", Dock = DockStyle.Fill, Margin = Padding.Empty };
     private readonly DashboardCard editor = new DashboardCard { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 10,
-        Margin = Padding.Empty, CornerRadius = 16 };
+        Margin = Padding.Empty };
     private readonly TableLayoutPanel nameLine = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty };
     private readonly TableLayoutPanel alertLine = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty };
     private bool loadingSelection;
@@ -48,10 +49,13 @@ sealed class DeviceOrderWindow : SettingsDialog
     private int hintedRow = -1;
 
     public DeviceOrderWindow(IEnumerable<Reading> readings, WidgetSettings settings, string deviceId = null)
-        : base("Налаштування пристроїв", new Size(718, 352), new Size(644, 344))
+        : base("Налаштування пристроїв", new Size(718, 392), new Size(644, 344))
     {
         deviceName = Caption("", Heading);
-        deviceConnection = Caption("", Font, Secondary);
+        deviceConnection = Caption("", Small, Secondary);
+        deviceCharge = Caption("", Number);
+        deviceCharge.TextAlign = ContentAlignment.MiddleRight;
+        deviceCharge.AutoEllipsis = false;
         var layout = CreateLayout();
         var body = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1, Margin = Padding.Empty };
         body.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 254));
@@ -130,7 +134,7 @@ sealed class DeviceOrderWindow : SettingsDialog
         heading.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 36));
         heading.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 32));
         heading.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        heading.Controls.Add(Caption("Пристрої", Strong), 0, 0);
+        heading.Controls.Add(Caption("Порядок на панелі", Small, Secondary), 0, 0);
         earlier.Margin = new Padding(0, 3, 4, 3);
         later.Margin = new Padding(0, 3, 0, 3);
         Hints.SetToolTip(earlier, "Вище у списку й на панелі (Ctrl+↑)");
@@ -157,19 +161,27 @@ sealed class DeviceOrderWindow : SettingsDialog
         editor.BackColor = Surface;
         editor.Padding = new Padding(17, 11, 17, 11);
         editor.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        foreach (int height in new[] { 29, 21, 25, 36, 12, 1, 37, 37, ThresholdHeight })
+        foreach (int height in new[] { 46, 6, 26, 36, 14, 1, 40, 40, ThresholdHeight })
             editor.RowStyles.Add(new RowStyle(SizeType.Absolute, height));
         editor.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        editor.Controls.Add(deviceName, 0, 0);
-        deviceConnection.TextAlign = ContentAlignment.TopLeft;
-        editor.Controls.Add(deviceConnection, 0, 1);
+        // Шапка як рядок на панелі: назва й підключення ліворуч, заряд великим числом праворуч.
+        var header = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 2, Margin = Padding.Empty };
+        header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 104));
+        header.RowStyles.Add(new RowStyle(SizeType.Percent, 54));
+        header.RowStyles.Add(new RowStyle(SizeType.Percent, 46));
+        header.Controls.Add(deviceName, 0, 0);
+        header.Controls.Add(deviceConnection, 0, 1);
+        header.Controls.Add(deviceCharge, 1, 0);
+        header.SetRowSpan(deviceCharge, 2);
+        editor.Controls.Add(header, 0, 0);
 
-        editor.Controls.Add(Caption("Назва на панелі", Strong), 0, 2);
+        editor.Controls.Add(Caption("Назва на панелі", Small, Secondary), 0, 2);
         nameLine.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         nameLine.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 0));
         nameLine.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         var nameField = CreateCard(1, 1, new Padding(10, 0, 10, 0));
-        nameField.CornerRadius = 9;
+        nameField.CornerRadius = 6;
         nameField.BackColor = BackColor;
         nameField.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         nameField.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
@@ -189,7 +201,7 @@ sealed class DeviceOrderWindow : SettingsDialog
         alertLine.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         alertLine.Controls.Add(Caption("Поріг нагадування", Font, Secondary), 0, 0);
         var threshold = CreateCard(4, 1, new Padding(2, 0, 2, 0));
-        threshold.CornerRadius = 9;
+        threshold.CornerRadius = 6;
         threshold.BackColor = BackColor;
         threshold.Margin = new Padding(0, 3, 0, 3);
         threshold.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 32));
@@ -205,6 +217,7 @@ sealed class DeviceOrderWindow : SettingsDialog
         threshold.Controls.Add(alertAt, 1, 0);
         var percent = Caption("%", Font, Secondary);
         percent.AutoEllipsis = false;
+        percent.Margin = new Padding(0, 2, 0, 2);
         threshold.Controls.Add(percent, 2, 0);
         threshold.Controls.Add(increase, 3, 0);
         alertLine.Controls.Add(threshold, 1, 0);
@@ -234,7 +247,7 @@ sealed class DeviceOrderWindow : SettingsDialog
 
     private void ResizeDeviceRows()
     {
-        devices.ItemHeight = LogicalToDeviceUnits(41);
+        devices.ItemHeight = LogicalToDeviceUnits(48);
     }
 
     private void DrawDevice(object sender, DrawItemEventArgs e)
@@ -253,31 +266,35 @@ sealed class DeviceOrderWindow : SettingsDialog
         if (selected && Dark)
         {
             var frame = Rectangle.Inflate(e.Bounds, -LogicalToDeviceUnits(1), -LogicalToDeviceUnits(2));
-            using (var shape = WidgetMenuRenderer.Rounded(frame, 9 * scale))
+            using (var shape = WidgetMenuRenderer.Rounded(frame, 8 * scale))
             using (var fill = new SolidBrush(background))
-            using (var stroke = new Pen(WidgetMenuRenderer.Blend(background, selection, 0.4f)))
+            using (var stroke = new Pen(selection))
             {
                 graphics.FillPath(fill, shape);
-                graphics.DrawPath(stroke, shape);
+                // Обвідка показує фокус клавіатури замість системного пунктиру.
+                if ((e.State & DrawItemState.Focus) != 0 && (e.State & DrawItemState.NoFocusRect) == 0) graphics.DrawPath(stroke, shape);
             }
         }
         var state = graphics.Save();
         graphics.TranslateTransform(e.Bounds.Left + 11 * scale, e.Bounds.Top + (e.Bounds.Height - 16 * scale) / 2);
         graphics.ScaleTransform(scale, scale);
-        using (var pen = new Pen(selected ? selection : secondary, 1.35f)
+        using (var pen = new Pen(selected && Dark ? primary : secondary, 1.35f)
         { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
             TaskbarWidget.DrawGlyph(graphics, pen, entry.Device.Kind, 8, 0);
         graphics.Restore(state);
 
         int left = LogicalToDeviceUnits(DeviceTextInset);
-        int lineHeight = Math.Max(Strong.Height, Font.Height);
-        var line = new Rectangle(e.Bounds.X + left, e.Bounds.Y + (e.Bounds.Height - lineHeight * 2) / 2,
-            Math.Max(1, e.Bounds.Width - left - LogicalToDeviceUnits(5)), lineHeight);
-        const TextFormatFlags flags = TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine;
+        const TextFormatFlags flags = TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding;
+        int nameHeight = TextRenderer.MeasureText(e.Graphics, "Ag", Strong, Size.Empty, flags).Height;
+        int statusHeight = TextRenderer.MeasureText(e.Graphics, "Ag", Small, Size.Empty, flags).Height;
+        int spacing = LogicalToDeviceUnits(3);
+        var line = new Rectangle(e.Bounds.X + left, e.Bounds.Y + (e.Bounds.Height - nameHeight - spacing - statusHeight) / 2 - LogicalToDeviceUnits(1),
+            Math.Max(1, e.Bounds.Width - left - LogicalToDeviceUnits(8)), nameHeight);
         TextRenderer.DrawText(e.Graphics, entry.DisplayName, Strong, line, primary, flags);
-        line.Y += line.Height;
-        TextRenderer.DrawText(e.Graphics, entry.Status, Font, line, secondary, flags);
-        if ((e.State & DrawItemState.Focus) != 0)
+        line.Y += nameHeight + spacing;
+        line.Height = statusHeight;
+        TextRenderer.DrawText(e.Graphics, entry.Status, Small, line, secondary, flags);
+        if (!Dark && (e.State & DrawItemState.Focus) != 0)
             ControlPaint.DrawFocusRectangle(e.Graphics, Rectangle.Inflate(e.Bounds, -LogicalToDeviceUnits(3), -LogicalToDeviceUnits(4)), primary, background);
     }
 
@@ -294,7 +311,7 @@ sealed class DeviceOrderWindow : SettingsDialog
             using (var context = devices.CreateGraphics())
             {
                 if (TextRenderer.MeasureText(context, entry.DisplayName, Strong, Size.Empty, flags).Width > width ||
-                    TextRenderer.MeasureText(context, entry.Status, Font, Size.Empty, flags).Width > width)
+                    TextRenderer.MeasureText(context, entry.Status, Small, Size.Empty, flags).Width > width)
                     hint = entry.DisplayName + Environment.NewLine + entry.Status;
             }
         }
@@ -319,6 +336,7 @@ sealed class DeviceOrderWindow : SettingsDialog
         notify.Enabled = entry != null;
         deviceName.Text = entry == null ? "Пристрій не вибрано" : entry.Device.Name;
         deviceConnection.Text = entry == null ? "" : entry.Device.ConnectionLabel;
+        deviceCharge.Text = entry != null && entry.Device.Level.HasValue ? entry.Device.PercentText : "";
         Hints.SetToolTip(deviceName, entry == null ? "" : entry.Device.Name);
         earlier.Enabled = devices.SelectedIndex > 0;
         later.Enabled = devices.SelectedIndex >= 0 && devices.SelectedIndex < devices.Items.Count - 1;
@@ -347,9 +365,13 @@ sealed class DeviceOrderWindow : SettingsDialog
         resetAlias.Visible = customName;
         nameLine.ColumnStyles[1].Width = customName ? LogicalToDeviceUnits(83) : 0;
         bool alertsEnabled = entry != null && entry.Notify;
-        alertLine.Visible = alertsEnabled;
-        editor.RowStyles[ThresholdRow].Height = alertsEnabled ? LogicalToDeviceUnits(ThresholdHeight) : 0;
+        // Рядок порога лишається на місці й лише вимикається, щоб вміст не стрибав.
         alertAt.Enabled = alertsEnabled;
+        alertAt.ForeColor = alertsEnabled ? ForeColor : Secondary;
+        // Число червоніє за тим самим правилом, що й на панелі, і одразу відгукується на зміну порога.
+        bool low = alertsEnabled && BatteryWindow.IsLow(entry.Device, entry.AlertAt);
+        deviceCharge.ForeColor = low ? WidgetMenuRenderer.Warning :
+            entry != null && entry.Device.IsStale ? Secondary : ForeColor;
         decrease.Enabled = alertsEnabled && entry.AlertAt > 1;
         increase.Enabled = alertsEnabled && entry.AlertAt < 99;
     }
@@ -397,11 +419,20 @@ sealed class DeviceOrderWindow : SettingsDialog
 
     private sealed class SettingsSwitch : CheckBox
     {
+        private readonly DashboardMotion thumb;
+
         public SettingsSwitch()
         {
             FlatStyle = FlatStyle.Flat;
             DoubleBuffered = true;
             Cursor = Cursors.Hand;
+            thumb = new DashboardMotion(this);
+        }
+
+        protected override void OnCheckedChanged(EventArgs e)
+        {
+            base.OnCheckedChanged(e);
+            if (thumb != null) thumb.MoveTo(Checked ? 1 : 0, 180);
         }
 
         protected override void OnPaint(PaintEventArgs e)
@@ -412,7 +443,7 @@ sealed class DeviceOrderWindow : SettingsDialog
             graphics.Clear(background);
             graphics.SmoothingMode = SmoothingMode.AntiAlias;
             float scale = DeviceDpi / 96f;
-            WidgetMenuRenderer.DrawToggle(graphics, Checked, Enabled, Width + (int)(13 * scale), Height, scale);
+            WidgetMenuRenderer.DrawToggle(graphics, thumb.Value, Enabled, Width + (int)(13 * scale), Height, scale);
             var area = new Rectangle(0, 0, Math.Max(1, Width - (int)(35 * scale)), Height);
             var color = Enabled ? WidgetMenuRenderer.Text : WidgetMenuRenderer.Muted;
             TextRenderer.DrawText(graphics, Text, Font, area, color,

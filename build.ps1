@@ -1,4 +1,9 @@
-﻿param([string]$OutputPath = (Join-Path $PSScriptRoot 'PeripheralBattery.exe'))
+﻿# Збирає PeripheralBattery.exe компілятором C# 5 із .NET Framework, який уже є у Windows.
+# -Tests додає tests\*.cs і робить точкою входу TestProgram: тести бачать internal-члени без окремої збірки.
+param(
+    [string]$OutputPath = (Join-Path $PSScriptRoot 'PeripheralBattery.exe'),
+    [switch]$Tests
+)
 
 $ErrorActionPreference = 'Stop'
 
@@ -24,10 +29,24 @@ $references = @(
     (Join-Path $metadata 'Windows.UI.winmd')
 ) | ForEach-Object { '/reference:' + $_ }
 
-$sources = Get-ChildItem -LiteralPath $PSScriptRoot -Filter '*.cs' | ForEach-Object FullName
+$sources = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'src') -Filter '*.cs' -Recurse | ForEach-Object FullName)
+if ($Tests) {
+    $sources += @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'tests') -Filter '*.cs' -Recurse | ForEach-Object FullName)
+}
+
+# Версію задає AssemblyVersion у src\App\Program.cs. Маніфест має збігатися з нею.
+$program = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'src\App\Program.cs') -Raw -Encoding UTF8
 $manifest = Join-Path $PSScriptRoot 'app.manifest'
+$assemblyVersion = [regex]::Match($program, 'AssemblyVersion\("([\d.]+)"\)').Groups[1].Value
+$manifestVersion = [regex]::Match((Get-Content -LiteralPath $manifest -Raw), 'name="PeripheralBattery" version="([\d.]+)"').Groups[1].Value
+if (-not $assemblyVersion -or $assemblyVersion -ne $manifestVersion) {
+    throw "Версії не збігаються: Program.cs має '$assemblyVersion', app.manifest має '$manifestVersion'."
+}
+
 $resources = @("/win32manifest:$manifest")
 $icon = Join-Path $PSScriptRoot 'assets\PeripheralBattery.ico'
 if (Test-Path -LiteralPath $icon -PathType Leaf) { $resources += "/win32icon:$icon" }
-& $compiler /nologo /target:winexe /platform:anycpu /optimize+ /codepage:65001 $resources "/out:$OutputPath" $references $sources
+$target = if ($Tests) { @('/target:exe', '/main:TestProgram') } else { @('/target:winexe', '/main:Program') }
+New-Item -Path (Split-Path -Parent $OutputPath) -ItemType Directory -Force | Out-Null
+& $compiler /nologo $target /platform:anycpu /optimize+ /warn:4 /codepage:65001 $resources "/out:$OutputPath" $references $sources
 if ($LASTEXITCODE -ne 0) { throw 'Не вдалося зібрати застосунок.' }

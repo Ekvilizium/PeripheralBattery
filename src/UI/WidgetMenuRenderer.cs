@@ -5,20 +5,22 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
-enum MenuIcon { Devices, Refresh, Visibility, Order, Charge, Alert, Startup, Copy, Exit, Search, Settings, Diagnostics, Help, More }
+enum MenuIcon { Devices, Refresh, Visibility, Order, Charge, Alert, Startup, Copy, Exit, Search, Settings, Diagnostics, Help, More, Up, Down }
 
 sealed class WidgetMenuRenderer : ToolStripProfessionalRenderer
 {
-    internal static readonly Color Background = Color.FromArgb(20, 17, 27);
-    internal static readonly Color Surface = Color.FromArgb(29, 24, 40);
-    internal static readonly Color Border = Color.FromArgb(59, 47, 77);
-    internal static readonly Color Text = Color.FromArgb(246, 241, 251);
-    internal static readonly Color Muted = Color.FromArgb(185, 173, 202);
-    internal static readonly Color Accent = Color.FromArgb(185, 155, 255);
-    internal static readonly Color Warning = Color.FromArgb(255, 133, 149);
-    internal static readonly Color Selection = Color.FromArgb(50, 37, 72);
-    private const int MenuRadius = 19;
-    private const int RowInset = 9;
+    // Кольори беруться з поточної теми під час кожного малювання, тому меню й елементи міняються разом із темою Windows.
+    internal static Color Background { get { return Theme.Current.Background; } }
+    internal static Color Surface { get { return Theme.Current.Surface; } }
+    internal static Color Border { get { return Theme.Current.Border; } }
+    internal static Color Text { get { return Theme.Current.Text; } }
+    internal static Color Muted { get { return Theme.Current.Muted; } }
+    internal static Color Accent { get { return Theme.Current.Accent; } }
+    internal static Color Warning { get { return Theme.Current.Warning; } }
+    internal static Color Selection { get { return Theme.Current.Selection; } }
+    internal static Color Charging { get { return Theme.Current.Charging; } }
+    private const int MenuRadius = 8;
+    private const int RowInset = 5;
     private const int TextStart = 48;
     private const int EndSpace = 28;
     private const int ControlSpace = 60;
@@ -39,6 +41,16 @@ sealed class WidgetMenuRenderer : ToolStripProfessionalRenderer
         int title = ColorTranslator.ToWin32(Text);
         DwmSetWindowAttribute(window, 35, ref caption, sizeof(int)); // DWMWA_CAPTION_COLOR
         DwmSetWindowAttribute(window, 36, ref title, sizeof(int)); // DWMWA_TEXT_COLOR
+    }
+
+    // Вікно без рамки: у Windows 11 система заокруглює кути й малює тінь, колір обвідки беремо з теми.
+    internal static void StyleFlyout(IntPtr window)
+    {
+        if (!WindowsCompatibility.SupportsCaptionColors) return;
+        int round = 2; // DWMWCP_ROUND
+        DwmSetWindowAttribute(window, 33, ref round, sizeof(int)); // DWMWA_WINDOW_CORNER_PREFERENCE
+        int border = ColorTranslator.ToWin32(SystemInformation.HighContrast ? SystemColors.WindowText : Border);
+        DwmSetWindowAttribute(window, 34, ref border, sizeof(int)); // DWMWA_BORDER_COLOR
     }
 
     [DllImport("dwmapi.dll")]
@@ -120,14 +132,14 @@ sealed class WidgetMenuRenderer : ToolStripProfessionalRenderer
     {
         var bounds = e.ToolStrip.ClientRectangle;
         if (bounds.Width < 1 || bounds.Height < 1) return;
-        using (var brush = new LinearGradientBrush(bounds, Blend(Surface, Accent, 0.054f), Blend(Surface, Background, 0.44f), 90f))
+        using (var brush = new SolidBrush(Surface))
             e.Graphics.FillRectangle(brush, e.AffectedBounds);
     }
 
     protected override void OnRenderToolStripBorder(ToolStripRenderEventArgs e)
     {
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-        using (var pen = new Pen(Blend(Border, Accent, 0.23f)))
+        using (var pen = new Pen(Border))
         using (var path = Rounded(new RectangleF(0.5f, 0.5f, e.ToolStrip.Width - 1, e.ToolStrip.Height - 1), MenuRadius * e.ToolStrip.DeviceDpi / 96f))
             e.Graphics.DrawPath(pen, path);
     }
@@ -144,14 +156,10 @@ sealed class WidgetMenuRenderer : ToolStripProfessionalRenderer
         graphics.SmoothingMode = SmoothingMode.AntiAlias;
         if (item.Selected && item.Enabled)
         {
-            using (var brush = new SolidBrush(Blend(Selection, Accent, 0.08f)))
-            using (var outline = new Pen(Blend(Selection, Accent, 0.27f)))
+            using (var brush = new SolidBrush(Selection))
             using (var path = Rounded(new RectangleF(RowInset * scale + 0.5f, 1.5f,
-                Math.Max(1, width - 2 * RowInset * scale - 1), Math.Max(1, item.Height - 3)), 11 * scale))
-            {
+                Math.Max(1, width - 2 * RowInset * scale - 1), Math.Max(1, item.Height - 3)), 5 * scale))
                 graphics.FillPath(brush, path);
-                graphics.DrawPath(outline, path);
-            }
         }
 
         var icon = item.Tag as MenuIcon?;
@@ -331,10 +339,17 @@ sealed class WidgetMenuRenderer : ToolStripProfessionalRenderer
                 g.DrawLine(p, 8, 8.3f, 8, 9.3f);
                 g.DrawLine(p, 8, 11.4f, 8.05f, 11.4f);
                 break;
+            case MenuIcon.Up:
+                g.DrawLine(p, 8, 13, 8, 3.5f);
+                g.DrawLines(p, new[] { new PointF(4, 7.5f), new PointF(8, 3.5f), new PointF(12, 7.5f) });
+                break;
+            case MenuIcon.Down:
+                g.DrawLine(p, 8, 3, 8, 12.5f);
+                g.DrawLines(p, new[] { new PointF(4, 8.5f), new PointF(8, 12.5f), new PointF(12, 8.5f) });
+                break;
             case MenuIcon.More:
-                g.DrawLine(p, 4, 8, 4.1f, 8);
-                g.DrawLine(p, 8, 8, 8.1f, 8);
-                g.DrawLine(p, 12, 8, 12.1f, 8);
+                using (var dot = new SolidBrush(p.Color))
+                    foreach (var x in new[] { 3f, 8f, 13f }) g.FillEllipse(dot, x - 1.2f, 6.8f, 2.4f, 2.4f);
                 break;
         }
     }

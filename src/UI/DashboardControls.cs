@@ -11,6 +11,31 @@ sealed class DashboardButton : Button
     private bool selected;
     private bool pressed;
     private readonly DashboardMotion hover;
+    private readonly Timer spin = new Timer { Interval = 16 };
+    private float angle;
+
+    // Значок обертається, доки триває дія: так видно, що оновлення ще не завершилося.
+    public bool Spinning
+    {
+        get { return spin.Enabled; }
+        set
+        {
+            if (value == spin.Enabled) return;
+            if (value && DashboardMotion.AllowsMotion()) spin.Start();
+            else
+            {
+                spin.Stop();
+                angle = 0;
+            }
+            Invalidate();
+        }
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) spin.Dispose();
+        base.Dispose(disposing);
+    }
 
     public bool Selected
     {
@@ -29,6 +54,7 @@ sealed class DashboardButton : Button
         DoubleBuffered = true;
         Cursor = Cursors.Hand;
         hover = new DashboardMotion(this);
+        spin.Tick += delegate { angle = (angle + 7) % 360; Invalidate(); };
     }
 
     protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); hover.MoveTo(1, 125); }
@@ -71,7 +97,7 @@ sealed class DashboardButton : Button
         if (pressed) fill = WidgetMenuRenderer.Blend(fill, background, 0.24f);
         var border = selected ? WidgetMenuRenderer.Blend(WidgetMenuRenderer.Selection, WidgetMenuRenderer.Accent, 0.43f) :
             highlight || Quiet ? fill : WidgetMenuRenderer.Border;
-        using (var shape = WidgetMenuRenderer.Rounded(new RectangleF(0.5f, 0.5f, Width - 1, Height - 1), 9 * scale))
+        using (var shape = WidgetMenuRenderer.Rounded(new RectangleF(0.5f, 0.5f, Width - 1, Height - 1), 6 * scale))
         using (var brush = new SolidBrush(fill))
         using (var outline = new Pen(Focused && ShowFocusCues ? WidgetMenuRenderer.Text : border))
         {
@@ -88,6 +114,12 @@ sealed class DashboardButton : Button
             var state = g.Save();
             g.TranslateTransform(inset, (Height - 16 * scale) / 2);
             g.ScaleTransform(scale, scale);
+            if (angle != 0)
+            {
+                g.TranslateTransform(8, 8);
+                g.RotateTransform(angle);
+                g.TranslateTransform(-8, -8);
+            }
             using (var pen = new Pen(highlight ? textColor : WidgetMenuRenderer.Muted, 1.35f)
             { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
                 WidgetMenuRenderer.DrawIcon(g, pen, Glyph.Value);
@@ -98,44 +130,6 @@ sealed class DashboardButton : Button
         }
         TextRenderer.DrawText(g, Text, Font, area, textColor,
             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
-    }
-}
-
-sealed class DashboardState : Label
-{
-    public bool Emphasized;
-
-    public DashboardState()
-    {
-        TextAlign = ContentAlignment.MiddleLeft;
-        AutoEllipsis = true;
-        DoubleBuffered = true;
-    }
-
-    protected override void OnPaint(PaintEventArgs e)
-    {
-        if (SystemInformation.HighContrast) { base.OnPaint(e); return; }
-        var g = e.Graphics;
-        g.SmoothingMode = SmoothingMode.AntiAlias;
-        float scale = DeviceDpi / 96f;
-        int inset = (int)Math.Round(8 * scale);
-        int dot = (int)Math.Round(5 * scale);
-        int height = (int)Math.Round(25 * scale);
-        int width = Math.Min(Width, TextRenderer.MeasureText(g, Text, Font).Width + 2 * inset + dot);
-        if (width <= 2 * inset + dot || Height < height) return;
-        int textLeft = 2 * inset + dot;
-        int top = (Height - height) / 2;
-        if (Emphasized)
-        {
-            using (var tint = new SolidBrush(Color.FromArgb(27, ForeColor)))
-            using (var shape = WidgetMenuRenderer.Rounded(new Rectangle(0, top, width, height), 5 * scale))
-                g.FillPath(tint, shape);
-        }
-        using (var ink = new SolidBrush(ForeColor))
-            g.FillEllipse(ink, inset, (Height - dot) / 2f, dot, dot);
-        var area = new Rectangle(textLeft, top, Math.Max(1, Width - textLeft), height);
-        TextRenderer.DrawText(g, Text, Font, area, ForeColor,
-            TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
     }
 }
 
@@ -245,7 +239,9 @@ sealed class DashboardSwitch : CheckBox
     {
         if (SystemInformation.HighContrast) { base.OnPaint(e); return; }
         float scale = DeviceDpi / 96f;
-        e.Graphics.Clear(Parent == null ? BackColor : Parent.BackColor);
+        var backdrop = Parent as IBackdrop;
+        if (backdrop != null) backdrop.PaintBackdrop(e.Graphics, this);
+        else e.Graphics.Clear(Parent == null ? BackColor : Parent.BackColor);
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
         WidgetMenuRenderer.DrawToggle(e.Graphics, thumb.Value, Enabled, Width / 2 + (int)(26 * scale), Height, scale);
         if (Focused && ShowFocusCues)
@@ -259,7 +255,7 @@ sealed class DashboardSwitch : CheckBox
 
 class DashboardCard : TableLayoutPanel
 {
-    private int cornerRadius = 12;
+    private int cornerRadius = 8;
 
     public int CornerRadius
     {
@@ -326,6 +322,8 @@ class DashboardCard : TableLayoutPanel
             return;
         }
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        // Лінія лягає рівно на крайній піксель, який дочірні панелі не перекривають.
+        e.Graphics.PixelOffsetMode = PixelOffsetMode.Half;
         using (var pen = new Pen(ContainsFocus ? WidgetMenuRenderer.Accent : WidgetMenuRenderer.Border))
         using (var outline = WidgetMenuRenderer.Rounded(new RectangleF(0.5f, 0.5f, Width - 1, Height - 1), cornerRadius * DeviceDpi / 96f))
             e.Graphics.DrawPath(pen, outline);

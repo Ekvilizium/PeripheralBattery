@@ -10,6 +10,8 @@ abstract class SettingsDialog : Form
     protected Color Secondary { get { return Dark ? WidgetMenuRenderer.Muted : SystemColors.WindowText; } }
     protected readonly Font Heading;
     protected readonly Font Strong;
+    protected readonly Font Small;
+    protected readonly Font Number;
     protected readonly ToolTip Hints = new ToolTip { ShowAlways = true };
     private readonly Font regular;
 
@@ -22,9 +24,12 @@ abstract class SettingsDialog : Form
         AutoScaleDimensions = new SizeF(96, 96);
         AutoScaleMode = AutoScaleMode.Dpi;
         regular = new Font("Segoe UI", 10);
-        Font = Dark ? regular : SystemFonts.MessageBoxFont;
-        Heading = new Font(Font.FontFamily, 15, FontStyle.Bold);
-        Strong = new Font(Font, FontStyle.Bold);
+        // Та сама шкала, що й на панелі пристроїв: напівжирним лише назва, решту розрізняє колір.
+        Font = regular;
+        Heading = new Font("Segoe UI Semibold", 12);
+        Strong = new Font("Segoe UI Semibold", 10.5f);
+        Small = new Font("Segoe UI", 9);
+        Number = Theme.DisplayFont(21);
         ClientSize = size;
         MinimumSize = SizeFromClientSize(minimumSize);
         MaximizeBox = false;
@@ -44,7 +49,7 @@ abstract class SettingsDialog : Form
 
     protected DashboardCard CreateCard(int columns, int rows, Padding padding)
     {
-        return new DashboardCard { Dock = DockStyle.Fill, CornerRadius = 16, ColumnCount = columns, RowCount = rows,
+        return new DashboardCard { Dock = DockStyle.Fill, ColumnCount = columns, RowCount = rows,
             Padding = padding, Margin = Padding.Empty, BackColor = Surface };
     }
 
@@ -81,6 +86,8 @@ abstract class SettingsDialog : Form
             Hints.Dispose();
             Heading.Dispose();
             Strong.Dispose();
+            Small.Dispose();
+            Number.Dispose();
             regular.Dispose();
         }
     }

@@ -14,12 +14,33 @@ using Microsoft.Win32;
 sealed class TaskbarWidget : Form
 {
     private readonly Action openDetails;
-    private readonly Timer timer = new Timer { Interval = 800 };
+    private readonly Timer timer = new Timer { Interval = PollInterval };
     private readonly Timer hoverTimer = new Timer { Interval = 450 };
     private readonly DeviceTooltip tooltip = new DeviceTooltip();
     private Reading[] readings = new Reading[0];
     private Reading[] shownReadings = new Reading[0];
     private bool checking;
+    private int checkId;
+    private DateTime checkStarted;
+    private int misses;
+    // Під час анімацій панелі Explorer на мить віддає застарілі межі кнопок або не відповідає зовсім.
+    // Тому віджет лишається на місці й перепитує частіше; зникає він лише тоді, коли невдача тримається довше.
+    private const int ToleratedUnknown = 12; // близько 3 с без відповіді Explorer
+    private const int ToleratedNoRoom = 5;   // близько 1,2 с без вільного місця
+    private const int PollInterval = 800, RetryInterval = 250;
+    // Explorer піднімає панель завдань над віджетом щоразу, коли на ній щось натискають.
+    // Подія WinEvent повертає віджет нагору одразу, не чекаючи наступного опитування.
+    private delegate void WinEventHandler(IntPtr hook, uint eventId, IntPtr window, int objectId, int childId, uint thread, uint time);
+    private readonly WinEventHandler shellEvent;
+    private IntPtr shellHook, hookedTaskbar;
+    // Панель завдань, у яку віджет вбудовано дочірнім вікном. Windows 11 під час показу швидких налаштувань
+    // переводить панель у вищий системний шар, і жодне звичайне вікно, навіть «поверх усіх», над нею не лишається.
+    // Дочірнє вікно малюється разом із панеллю в будь-якому шарі.
+    private IntPtr host;
+    // Не кожне підняття панелі дає подію, тому порядок вікон ще й перевіряється раз на кадр: це кілька викликів GetWindow.
+    private readonly Timer orderTimer = new Timer { Interval = 15 };
+    private const string NoRoom = "для віджета не вистачило місця";
+    private static readonly HashSet<string> ReportedMisses = new HashSet<string>();
     private string lastContent;
     private Rectangle lastBounds;
     private float lastScale;
@@ -27,10 +48,16 @@ sealed class TaskbarWidget : Form
     private int shownDevices, shownCells;
     private int hoverCell = -1;
 
+    // Демо-режим працює поруч з основним екземпляром і стає лівіше від його віджета.
+    public bool AvoidOtherWidgets;
+    // Вікно віджета знищено ззовні разом із панеллю завдань; власник має створити новий віджет.
+    public event EventHandler Lost;
+    private const string WidgetTitle = "Заряд пристроїв · панель завдань";
+
     public TaskbarWidget(Action openDetails)
     {
         this.openDetails = openDetails;
-        Text = "Заряд пристроїв · панель завдань";
+        Text = WidgetTitle;
         AccessibleName = "Заряд пристроїв";
         AccessibleRole = AccessibleRole.PushButton;
         AccessibleDefaultActionDescription = "Відкрити список пристроїв";
@@ -40,6 +67,9 @@ sealed class TaskbarWidget : Form
         TopMost = true;
         Cursor = Cursors.Hand;
         timer.Tick += delegate { UpdatePlacement(); };
+        shellEvent = delegate { StayAboveTaskbar(); };
+        orderTimer.Tick += delegate { StayAboveTaskbar(); };
+        VisibleChanged += delegate { orderTimer.Enabled = Visible; };
         hoverTimer.Tick += delegate { ShowDeviceTooltip(); };
         VisibleChanged += OnHidden;
     }
@@ -142,7 +172,7 @@ sealed class TaskbarWidget : Form
     private static string ChargeDescription(Reading reading)
     {
         var power = reading.Charging == true ? "Заряджається" : reading.UsbPowered ? "Живлення від кабелю" : null;
-        var charge = reading.Level.HasValue ? reading.PercentText : power ?? "Заряд недоступний";
+        var charge = reading.Level.HasValue ? reading.PercentText : power ?? DeviceRow.MissingChargeReason(reading);
         if (power != null && reading.Level.HasValue) charge += " · " + power;
         if (reading.IsStale)
             charge += " · Останнє вимірювання" + (reading.SampledAt.HasValue ? " " + reading.SampleTime : "");
@@ -151,15 +181,64 @@ sealed class TaskbarWidget : Form
 
     private async void UpdatePlacement()
     {
-        if (checking || IsDisposed) return;
+        if (IsDisposed) return;
+        // Коли Explorer завершується аварійно, Windows знищує вбудоване вікно без жодного повідомлення,
+        // і WinForms далі вважає його живим. Тому існування вікна перевіряється явно.
+        if (host != IntPtr.Zero && IsHandleCreated && !IsWindow(Handle))
+        {
+            ReportLost();
+            return;
+        }
+        // Запит UI Automation до Explorer, який саме завершується, може не повернутися ніколи.
+        // Завислу перевірку за десять секунд покидаємо, інакше віджет більше не оновиться.
+        if (checking && (DateTime.UtcNow - checkStarted).TotalSeconds < 10) return;
+        int id = ++checkId;
+        checkStarted = DateTime.UtcNow;
         checking = true;
         try
         {
-            var placement = await Task.Run(() => FindPlacement());
-            if (IsDisposed) return;
-            if (placement == null || !DrawAt(placement)) Hide();
+            var self = AvoidOtherWidgets && IsHandleCreated ? Handle : IntPtr.Zero;
+            string miss = null;
+            bool uncertain = false;
+            var placement = await Task.Run(() => FindPlacement(self, out miss, out uncertain));
+            if (IsDisposed || id != checkId) return;
+            int tolerated = uncertain ? ToleratedUnknown : miss == NoRoom ? ToleratedNoRoom : 0;
+            if (placement != null)
+            {
+                if (DrawAt(placement))
+                {
+                    misses = 0;
+                    timer.Interval = PollInterval;
+                    return;
+                }
+                miss = NoRoom;
+                tolerated = ToleratedNoRoom;
+                if (Visible && ReportedMisses.Count < 40 && ReportedMisses.Add(placement.Describe()))
+                    AppLog.Write("Немає місця для віджета: " + placement.Describe());
+            }
+            if (Visible && ++misses <= tolerated)
+            {
+                timer.Interval = RetryInterval;
+                if (ReportedMisses.Add("tolerated|" + miss)) AppLog.Write("Віджет лишено на місці: " + miss);
+                return;
+            }
+            timer.Interval = PollInterval;
+            HideBecause(miss);
         }
-        finally { checking = false; }
+        catch (Exception error)
+        {
+            // Розташування залежить від внутрішньої будови панелі завдань, яка змінюється між збірками Windows.
+            // Невідома помилка ховає віджет до наступної спроби, а доступ до застосунку дає значок в області сповіщень.
+            AppLog.WriteOnce("Розташування віджета", error);
+            if (!IsDisposed) Hide();
+        }
+        finally { if (id == checkId) checking = false; }
+    }
+
+    private void HideBecause(string reason)
+    {
+        if (Visible && reason != null && ReportedMisses.Add(reason)) AppLog.Write("Віджет сховано: " + reason);
+        Hide();
     }
 
     private bool DrawAt(Placement placement)
@@ -185,7 +264,7 @@ sealed class TaskbarWidget : Form
         if (!Visible || content != lastContent || layoutChanged)
         {
             using (var bitmap = Render(bounds.Size, scale, ink, background, cells, displayed, remaining, placement.Vertical, highContrast, snapshot))
-                if (!Present(bitmap, bounds.Location)) return false;
+                if (!Present(bitmap, bounds.Location, placement.Taskbar)) return false;
             if (layoutChanged) DismissTooltip();
             lastContent = content;
             lastBounds = bounds;
@@ -200,10 +279,76 @@ sealed class TaskbarWidget : Form
             if (tooltip.Visible) ShowDeviceTooltip();
         }
         if (!Visible) Show();
-        // Explorer can raise its taskbar over the widget without moving or repainting it.
-        if (!SitsAbove(Handle, placement.Taskbar))
-            SetWindowPos(Handle, new IntPtr(-1), 0, 0, 0, 0, 0x0013); // TOPMOST, NOACTIVATE, NOMOVE, NOSIZE
+        WatchTaskbar(placement.Taskbar);
+        StayAboveTaskbar();
         return true;
+    }
+
+    private bool Embed(IntPtr taskbar)
+    {
+        var handle = Handle;
+        if (host == taskbar && GetParent(handle) == taskbar) return true;
+        const int Style = -16, Child = 0x40000000, Popup = unchecked((int)0x80000000);
+        int style = GetWindowLong(handle, Style);
+        SetWindowLong(handle, Style, (style & ~Popup) | Child);
+        if (SetParent(handle, taskbar) == IntPtr.Zero)
+        {
+            // Старіші збірки Windows не приймають чуже багатошарове вікно; тоді віджет лишається окремим вікном поверх панелі.
+            SetWindowLong(handle, Style, style);
+            if (ReportedMisses.Add("embed")) AppLog.Write("Віджет не вбудовано в панель завдань, код " + Marshal.GetLastWin32Error());
+            host = IntPtr.Zero;
+            return false;
+        }
+        host = taskbar;
+        return true;
+    }
+
+    protected override void OnHandleDestroyed(EventArgs e)
+    {
+        // Перезапуск Explorer знищує панель разом із вбудованим віджетом; наступне опитування створить вікно заново.
+        bool lost = host != IntPtr.Zero && !Disposing && !IsDisposed && !RecreatingHandle;
+        host = IntPtr.Zero;
+        lastContent = null;
+        base.OnHandleDestroyed(e);
+        if (lost) ReportLost();
+    }
+
+    private void ReportLost()
+    {
+        host = IntPtr.Zero;
+        timer.Stop();
+        orderTimer.Stop();
+        var handler = Lost;
+        if (handler != null) handler(this, EventArgs.Empty);
+    }
+
+    private void WatchTaskbar(IntPtr taskbar)
+    {
+        if (taskbar == hookedTaskbar) return;
+        if (shellHook != IntPtr.Zero) UnhookWinEvent(shellHook);
+        hookedTaskbar = taskbar;
+        uint process;
+        GetWindowThreadProcessId(taskbar, out process);
+        // Від EVENT_SYSTEM_FOREGROUND до EVENT_OBJECT_FOCUS, лише від процесу панелі завдань, без впровадження в нього.
+        shellHook = SetWinEventHook(0x0003, 0x8005, IntPtr.Zero, shellEvent, process, 0, 0);
+    }
+
+    private void StayAboveTaskbar()
+    {
+        if (IsDisposed || !Visible || !IsHandleCreated || hookedTaskbar == IntPtr.Zero) return;
+        if (host != IntPtr.Zero)
+        {
+            // Серед дочірніх вікон панелі віджет має бути найвищим, інакше його закриє вміст панелі.
+            for (var above = GetWindow(Handle, 3); above != IntPtr.Zero; above = GetWindow(above, 3))
+                if (IsWindowVisible(above) && !IsWidget(above))
+                {
+                    SetWindowPos(Handle, IntPtr.Zero, 0, 0, 0, 0, 0x0013); // HWND_TOP, NOACTIVATE, NOMOVE, NOSIZE
+                    break;
+                }
+            return;
+        }
+        if (!SitsAbove(Handle, hookedTaskbar))
+            SetWindowPos(Handle, new IntPtr(-1), 0, 0, 0, 0, 0x0013); // TOPMOST, NOACTIVATE, NOMOVE, NOSIZE
     }
 
     private static Bitmap Render(Size size, float scale, Color ink, Color background, int cells, int displayed, int remaining,
@@ -271,7 +416,8 @@ sealed class TaskbarWidget : Form
     private static Color PowerColor(Color ink, bool highContrast)
     {
         if (highContrast) return ink;
-        return ink.GetBrightness() > 0.5f ? WidgetMenuRenderer.Accent : Color.FromArgb(96, 65, 149);
+        // Панель завдань має власну тему, незалежну від теми вікон застосунку.
+        return ink.GetBrightness() > 0.5f ? Theme.Dark.Accent : Theme.Light.Accent;
     }
 
     private static void DrawValue(Graphics graphics, string value, Font font, Font compactFont, Brush brush,
@@ -404,28 +550,46 @@ sealed class TaskbarWidget : Form
         public int Start, End;
         public float Scale;
         public bool Vertical;
+        public List<Rectangle> Occupied;
+
+        // Для журналу: межі вільного проміжку й найправіші елементи панелі, які його обмежують.
+        public string Describe()
+        {
+            return "панель " + Bar + ", проміжок " + Start + "–" + End + ", елементи: " + string.Join(" ", Occupied
+                .OrderByDescending(item => item.Right).Take(8).Select(item => item.Left + "–" + item.Right));
+        }
     }
 
-    private static Placement FindPlacement()
+    // miss пояснює, чому місця не знайдено; uncertain означає, що Explorer не відповів і стан панелі невідомий.
+    private static Placement FindPlacement(IntPtr self, out string miss, out bool uncertain)
     {
+        uncertain = false;
+        miss = "панель завдань недоступна";
         var taskbar = FindWindow("Shell_TrayWnd", null);
         Rectangle bar, notification;
-        if (taskbar == IntPtr.Zero || !IsWindowVisible(taskbar) || !TryBounds(taskbar, out bar)) return null;
+        if (taskbar == IntPtr.Zero) { uncertain = true; return null; } // Explorer перезапускається.
+        if (!IsWindowVisible(taskbar) || !TryBounds(taskbar, out bar)) return null;
         var tray = FindWindowEx(taskbar, IntPtr.Zero, "TrayNotifyWnd", null);
-        if (!IsWindowVisible(tray) || !TryBounds(tray, out notification)) return null;
+        if (!IsWindowVisible(tray) || !TryBounds(tray, out notification)) { uncertain = true; miss = "область сповіщень недоступна"; return null; }
 
         var monitor = Screen.FromHandle(taskbar).Bounds;
         bool vertical = bar.Height > bar.Width;
         float scale = WindowsCompatibility.WindowDpi(taskbar) / 96f;
         var visible = Rectangle.Intersect(bar, monitor);
         int thickness = vertical ? bar.Width : bar.Height;
+        miss = "панель завдань прихована або за межами екрана";
         if (thickness < 23 * scale || visible.Height < bar.Height - 2 || visible.Width < bar.Width - 2) return null;
 
         var foreground = GetForegroundWindow();
         NativeRect foregroundBounds;
         if (foreground != IntPtr.Zero && foreground != taskbar && !IsIconic(foreground) &&
             DwmGetWindowAttribute(foreground, 9, out foregroundBounds, Marshal.SizeOf(typeof(NativeRect))) == 0 &&
-            foregroundBounds.Rectangle.Contains(monitor) && SitsAbove(foreground, taskbar)) return null;
+            foregroundBounds.Rectangle.Contains(monitor) && SitsAbove(foreground, taskbar))
+        {
+            miss = "повноекранне вікно";
+            return null;
+        }
+        miss = "область сповіщень має несподіване розташування";
 
         int start = AxisStart(bar, vertical);
         int end = AxisStart(notification, vertical);
@@ -440,9 +604,11 @@ sealed class TaskbarWidget : Form
         if (list != IntPtr.Zero && IsWindowVisible(list))
         {
             Rectangle listBounds;
-            if (!TryBounds(list, out listBounds)) return null;
+            miss = "не вдалося прочитати кнопки панелі завдань";
+            if (!TryBounds(list, out listBounds)) { uncertain = true; return null; }
             var visibleList = Rectangle.Intersect(listBounds, bar);
-            if (!TryClassicButtons(list, visibleList, occupied)) return null;
+            if (!TryClassicButtons(list, visibleList, occupied)) { uncertain = true; return null; }
+            miss = NoRoom;
             AddSiblingBounds(taskbar, rebar, tray, occupied);
             AddSiblingBounds(rebar, band, IntPtr.Zero, occupied);
             AddSiblingBounds(band, list, IntPtr.Zero, occupied);
@@ -451,13 +617,30 @@ sealed class TaskbarWidget : Form
         }
         else
         {
-            if (vertical || !TryModernButtons(taskbar, bar, end, occupied)) return null;
-            var buttons = occupied.Where(button => button.Left < end).ToList();
+            miss = "вертикальна панель завдань без класичного списку";
+            if (vertical) return null;
+            miss = "не вдалося прочитати кнопки панелі завдань";
+            uncertain = true;
+            if (!TryModernButtons(taskbar, bar, end, occupied)) return null;
+            // Натиснута кнопка області сповіщень на мить розширюється на піксель-два за межу TrayNotifyWnd.
+            // Тому кнопкою застосунку вважаємо лише ту, чия середина лежить лівіше області сповіщень.
+            var buttons = occupied.Where(button => button.Left + button.Width / 2 < end).ToList();
             if (buttons.Count == 0) return null;
+            uncertain = false;
             start = buttons.Max(button => button.Right) + margin;
             end -= margin;
         }
-        return new Placement { Taskbar = taskbar, Bar = bar, Start = start, End = end, Scale = scale, Vertical = vertical };
+        miss = null;
+        if (self != IntPtr.Zero)
+        {
+            foreach (var other in OtherWidgets(taskbar, self))
+            {
+                Rectangle taken;
+                if (TryBounds(other, out taken) && taken.IntersectsWith(bar))
+                    end = Math.Min(end, AxisStart(taken, vertical) - margin);
+            }
+        }
+        return new Placement { Taskbar = taskbar, Bar = bar, Start = start, End = end, Scale = scale, Vertical = vertical, Occupied = occupied };
     }
 
     internal static bool TryFindFreeRange(Rectangle bar, int beforeTray, bool vertical, IEnumerable<Rectangle> occupied,
@@ -493,7 +676,7 @@ sealed class TaskbarWidget : Form
             child = FindWindowEx(parent, child, null, null))
         {
             Rectangle bounds;
-            if (child != branch && child != tray && IsWindowVisible(child) && TryBounds(child, out bounds))
+            if (child != branch && child != tray && IsWindowVisible(child) && !IsWidget(child) && TryBounds(child, out bounds))
                 occupied.Add(bounds);
         }
     }
@@ -591,6 +774,22 @@ sealed class TaskbarWidget : Form
         catch (COMException) { return false; }
     }
 
+    private static bool IsWidget(IntPtr window)
+    {
+        var title = new System.Text.StringBuilder(64);
+        GetWindowText(window, title, title.Capacity);
+        return title.ToString() == WidgetTitle;
+    }
+
+    // Віджети інших екземплярів: вбудовані в панель або, на старіших збірках, окремі вікна.
+    private static IEnumerable<IntPtr> OtherWidgets(IntPtr taskbar, IntPtr self)
+    {
+        foreach (var parent in new[] { taskbar, IntPtr.Zero })
+            for (var other = FindWindowEx(parent, IntPtr.Zero, null, WidgetTitle); other != IntPtr.Zero;
+                other = FindWindowEx(parent, other, null, WidgetTitle))
+                if (other != self && IsWindowVisible(other)) yield return other;
+    }
+
     private static bool SitsAbove(IntPtr window, IntPtr taskbar)
     {
         // A maximized window can fill the monitor when the taskbar is set to auto-hide.
@@ -612,9 +811,17 @@ sealed class TaskbarWidget : Form
         return false;
     }
 
-    private bool Present(Bitmap bitmap, Point target)
+    private bool Present(Bitmap bitmap, Point target, IntPtr taskbar)
     {
         var size = bitmap.Size;
+        bool embedded = Embed(taskbar);
+        if (embedded)
+        {
+            // Дочірнє вікно розташовується в координатах панелі, а не екрана.
+            var local = target;
+            ScreenToClient(taskbar, ref local);
+            SetWindowPos(Handle, IntPtr.Zero, local.X, local.Y, size.Width, size.Height, 0x0010); // HWND_TOP, NOACTIVATE
+        }
         var bitmapInfo = new DibHeader
         {
             Size = (uint)Marshal.SizeOf(typeof(DibHeader)), Width = size.Width, Height = -size.Height,
@@ -642,7 +849,9 @@ sealed class TaskbarWidget : Form
 
             var source = Point.Empty;
             var blend = new Blend { Alpha = 255, Format = 1 }; // AC_SRC_OVER, AC_SRC_ALPHA
-            return UpdateLayeredWindow(Handle, IntPtr.Zero, ref target, ref size, dc, ref source, 0, ref blend, 2);
+            return embedded
+                ? UpdateLayeredWindow(Handle, IntPtr.Zero, IntPtr.Zero, ref size, dc, ref source, 0, ref blend, 2)
+                : UpdateLayeredWindow(Handle, IntPtr.Zero, ref target, ref size, dc, ref source, 0, ref blend, 2);
         }
         finally
         {
@@ -658,6 +867,9 @@ sealed class TaskbarWidget : Form
         {
             VisibleChanged -= OnHidden;
             DismissTooltip();
+            if (shellHook != IntPtr.Zero) UnhookWinEvent(shellHook);
+            shellHook = IntPtr.Zero;
+            orderTimer.Dispose();
             hoverTimer.Dispose();
             tooltip.Dispose();
             timer.Dispose();
@@ -779,6 +991,9 @@ sealed class TaskbarWidget : Form
     [DllImport("user32.dll")] private static extern IntPtr GetWindow(IntPtr window, uint command);
     [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
     [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] private static extern IntPtr SetWinEventHook(uint first, uint last, IntPtr module, WinEventHandler handler, uint process, uint thread, uint flags);
+    [DllImport("user32.dll")] private static extern bool UnhookWinEvent(IntPtr hook);
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
     [DllImport("oleacc.dll")] private static extern int AccessibleObjectFromWindow(IntPtr window, uint objectId, ref Guid iid,
         [MarshalAs(UnmanagedType.Interface)] out object accessible);
     [DllImport("oleacc.dll")] private static extern int AccessibleChildren(Accessibility.IAccessible accessible, int first, int count,
@@ -789,6 +1004,15 @@ sealed class TaskbarWidget : Form
     [DllImport("gdi32.dll")] private static extern IntPtr SelectObject(IntPtr dc, IntPtr obj);
     [DllImport("gdi32.dll")] private static extern bool DeleteObject(IntPtr obj);
     [DllImport("gdi32.dll")] private static extern bool DeleteDC(IntPtr dc);
+    [DllImport("user32.dll")] private static extern bool UpdateLayeredWindow(IntPtr window, IntPtr targetDc, IntPtr point, ref Size size,
+        IntPtr sourceDc, ref Point source, uint key, ref Blend blend, uint flags);
+    [DllImport("user32.dll", SetLastError = true)] private static extern IntPtr SetParent(IntPtr child, IntPtr parent);
+    [DllImport("user32.dll")] private static extern IntPtr GetParent(IntPtr window);
+    [DllImport("user32.dll")] private static extern bool IsWindow(IntPtr window);
+    [DllImport("user32.dll")] private static extern int GetWindowLong(IntPtr window, int index);
+    [DllImport("user32.dll")] private static extern int SetWindowLong(IntPtr window, int index, int value);
+    [DllImport("user32.dll")] private static extern bool ScreenToClient(IntPtr window, ref Point point);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(IntPtr window, System.Text.StringBuilder text, int capacity);
     [DllImport("user32.dll")] private static extern bool UpdateLayeredWindow(IntPtr window, IntPtr targetDc, ref Point point, ref Size size,
         IntPtr sourceDc, ref Point source, uint key, ref Blend blend, uint flags);
 }

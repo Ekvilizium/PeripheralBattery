@@ -140,7 +140,7 @@ sealed class BatteryDiagnosticsWindow : Form
         var body = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty };
         scroll = new ResultScroll { Dock = DockStyle.Fill, Margin = Padding.Empty, AccessibleName = "Результат перевірки" };
         var paper = new DashboardCard { Dock = DockStyle.Fill, Margin = Padding.Empty, Padding = new Padding(12),
-            ColumnCount = 1, RowCount = 1, CornerRadius = 16, Visible = false };
+            ColumnCount = 1, RowCount = 1, CornerRadius = 8, Visible = false };
         paper.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         paper.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         report = new TextBox { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical,
@@ -209,7 +209,7 @@ sealed class BatteryDiagnosticsWindow : Form
     private DashboardCard Tabs()
     {
         var choices = new DashboardCard { Dock = DockStyle.Left, Width = 254, Padding = new Padding(3),
-            Margin = Padding.Empty, ColumnCount = 2, RowCount = 1, CornerRadius = 13 };
+            Margin = Padding.Empty, ColumnCount = 2, RowCount = 1, CornerRadius = 6 };
         choices.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         var names = new[] { "Стан", "USB‑пристрої" };
         for (int i = 0; i < names.Length; i++)
@@ -424,7 +424,7 @@ sealed class BatteryDiagnosticsWindow : Form
     private DashboardCard NewCard(int columns)
     {
         return new DashboardCard { Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            ColumnCount = columns, RowCount = 1, CornerRadius = 16, Padding = new Padding(Px(16)), Margin = new Padding(0, 0, 0, Px(9)) };
+            ColumnCount = columns, RowCount = 1, CornerRadius = 8, Padding = new Padding(Px(16)), Margin = new Padding(0, 0, 0, Px(9)) };
     }
 
     private static TableLayoutPanel CopyColumn()
@@ -470,7 +470,15 @@ sealed class BatteryDiagnosticsWindow : Form
         return "PeripheralBattery " + typeof(BatteryDiagnosticsWindow).Assembly.GetName().Version.ToString(3) + Environment.NewLine +
             "Windows · збірка " + Environment.OSVersion.Version.Build +
             (Environment.Is64BitOperatingSystem ? " · 64 біти" : " · 32 біти") + Environment.NewLine + Environment.NewLine +
-            page.Title + Environment.NewLine + string.Join(Environment.NewLine, page.Report);
+            page.Title + Environment.NewLine + string.Join(Environment.NewLine, page.Report) + RecentErrors();
+    }
+
+    // Останні записи журналу помилок: без них звіт не пояснює, чому віджет зник або опитування не вдалося.
+    private static string RecentErrors()
+    {
+        var lines = AppLog.Tail(10);
+        return lines.Count == 0 ? "" : Environment.NewLine + Environment.NewLine + "Останні помилки" + Environment.NewLine +
+            string.Join(Environment.NewLine, lines);
     }
 
     protected override void OnHandleCreated(EventArgs e)
