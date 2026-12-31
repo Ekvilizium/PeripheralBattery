@@ -43,7 +43,8 @@ try {
     $version = [Reflection.AssemblyName]::GetAssemblyName($binary).Version.ToString(3)
 
     foreach ($file in @(
-        'README.md', 'CHANGELOG.md', 'COMPATIBILITY.md', 'USB-CATALOG.csv', 'THIRD-PARTY.md', 'docs\RELEASE.md', 'docs\preview.png', 'docs\widget-preview.png',
+        'README.md', 'CHANGELOG.md', 'COMPATIBILITY.md', 'USB-CATALOG.csv', 'THIRD-PARTY.md', 'docs\RELEASE.md', 'docs\preview.png', 'docs\preview-dark.png', 'docs\widget-preview.png',
+        'docs\device-settings-preview.png', 'docs\diagnostics-preview.png',
         'docs\licenses\g321-studio.txt', 'docs\licenses\g435-battery-percentage.txt',
         'docs\licenses\halobattery.txt', 'docs\licenses\powertoys.txt',
         'docs\licenses\razer-barracuda-x-battery.txt'
